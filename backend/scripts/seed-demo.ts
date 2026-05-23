@@ -1,3 +1,7 @@
+// 이 스크립트는 개발과 시연에 필요한 데모 데이터를 데이터베이스에 채워 넣습니다.
+// 사용자, 반려견, 기록, 협업 정보가 앱 화면에서 바로 보이도록 관계형 데이터 순서를 맞춥니다.
+// 스키마가 바뀌면 이 시드 데이터도 함께 바꿔야 첫 실행 경험이 깨지지 않습니다.
+
 import { PrismaClient } from "@prisma/client";
 import { hashPassword } from "../src/auth.js";
 import { generateDefaultCareSchedules } from "../src/domain/carePlan.js";
@@ -12,6 +16,8 @@ const demoAccount = {
   name: "보호자",
 };
 
+// 데모 계정과 반려견 데이터를 재생성합니다.
+// 기존 데모 계정이 있으면 반려견 데이터를 먼저 지워 화면 시연 상태가 매번 같은 출발점이 되게 합니다.
 async function main() {
   const passwordHash = await hashPassword(demoAccount.password);
   const existing = await prisma.user.findUnique({ where: { email: demoAccount.email }, select: { id: true } });
@@ -34,6 +40,8 @@ async function main() {
     },
   });
 
+  // 시연용 반려견 프로필입니다.
+  // 품종, 체중, 보험 상태는 비용 예측 카드가 의미 있는 설명을 만들도록 현실적인 값으로 둡니다.
   const dog = await prisma.dog.create({
     data: {
       primaryOwnerId: user.id,
@@ -49,6 +57,8 @@ async function main() {
       notes: "피부와 귀 상태를 주기적으로 확인합니다.",
     },
   });
+  // 데모 사용자를 해당 반려견의 owner로 연결합니다.
+  // 앱의 가족 협업 패널과 owner 권한 버튼이 정상적으로 보이기 위한 필수 관계입니다.
   await prisma.dogMembership.create({
     data: {
       dogId: dog.id,
@@ -60,6 +70,8 @@ async function main() {
     },
   });
 
+  // 건강 탭에서 바로 보일 장기 질환 예시입니다.
+  // 비용 예측 엔진이 피부/알레르기 리스크를 설명할 수 있도록 두 가지 상태를 넣습니다.
   await prisma.dogCondition.createMany({
     data: [
       {
@@ -80,6 +92,8 @@ async function main() {
     ],
   });
 
+  // 현재 복용 중인 약 예시입니다.
+  // 방문 리포트와 건강 요약에서 복약 맥락이 보이도록 활성 복약으로 저장합니다.
   await prisma.dogMedication.create({
     data: {
       dogId: dog.id,
@@ -93,8 +107,11 @@ async function main() {
   });
 
   const now = new Date();
+  // 기본 예방/검진 일정을 생성해 오늘 탭이 비어 있지 않게 합니다.
   await generateDefaultCareSchedules(prisma, dog.id, now, user.id);
 
+  // 최근 건강 로그 예시입니다.
+  // 체중, 증상, 식욕 기록을 넣어 리포트의 최근 변화 요약이 채워지게 합니다.
   await prisma.healthLog.createMany({
     data: [
       {
@@ -128,6 +145,8 @@ async function main() {
     ],
   });
 
+  // 최근 병원 방문 기록입니다.
+  // 진단, 처방, 후속 방문일이 있어 방문 리포트 질문과 요약 생성에 사용됩니다.
   const visit = await prisma.medicalVisit.create({
     data: {
       dogId: dog.id,
@@ -145,6 +164,8 @@ async function main() {
     },
   });
 
+  // 비용 예측의 개인화 기준이 될 최근 지출 기록입니다.
+  // 병원비, 사료비, 미용비를 나눠 고정비와 의료비 분해 화면을 채웁니다.
   await prisma.expense.createMany({
     data: [
       {
@@ -178,6 +199,7 @@ async function main() {
     ],
   });
 
+  // 데모 화면에서 리포트와 비용 예측 카드가 즉시 보이도록 파생 데이터를 미리 생성합니다.
   await recalculateCostForecasts(prisma, dog.id);
   const report = await buildVisitReport(prisma, dog.id, user.id);
 

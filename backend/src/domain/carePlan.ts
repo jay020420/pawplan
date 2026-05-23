@@ -1,3 +1,7 @@
+// 이 파일은 반려견의 돌봄 계획을 계산하는 순수 도메인 로직을 담고 있습니다.
+// 예방접종, 건강 상태, 기본 프로필 정보를 바탕으로 다음 행동 항목을 만들어 API가 재사용할 수 있게 합니다.
+// UI 문구보다 계산 기준이 중요하므로 조건을 바꿀 때는 검증 스크립트와 함께 수정해야 합니다.
+
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 type Tx = Prisma.TransactionClient | PrismaClient;
@@ -26,18 +30,26 @@ const scheduleTypeLabels: Record<string, string> = {
   grooming: "미용·위생",
 };
 
+// 돌봄 일정 날짜를 계산할 때 사용하는 단순 날짜 더하기 헬퍼입니다.
+// 시간대 계산보다 상대 간격이 중요하므로 밀리초 기준으로 기준일에서 이동합니다.
 function addDays(base: Date, days: number) {
   return new Date(base.getTime() + days * dayMs);
 }
 
+// 일정 만료 여부는 시각이 아니라 날짜 단위로 판단합니다.
+// 같은 날 오전/오후 차이 때문에 오늘 할 일이 지연으로 보이지 않도록 자정 기준으로 맞춥니다.
 function startOfDay(date: Date) {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
+// API 코드값을 사용자에게 보여줄 한국어 일정 타입 이름으로 변환합니다.
+// 새 일정 타입이 생기면 scheduleTypeLabels에 추가하고 여기서는 안전하게 기본값을 반환합니다.
 export function careScheduleTypeLabel(scheduleType: string) {
   return scheduleTypeLabels[scheduleType] ?? "돌봄";
 }
 
+// 일정 종류와 우선순위에 따라 알림 후보 시점과 전달 방식을 정합니다.
+// 현재는 로컬 알림 중심이지만, 고우선순위 항목은 추후 푸시 알림 후보로 표시합니다.
 export function careReminderPolicy(scheduleType: string, priority: string) {
   const highPriority = priority === "high";
   if (scheduleType === "vaccine" || scheduleType === "checkup") {
@@ -72,6 +84,8 @@ export function careReminderPolicy(scheduleType: string, priority: string) {
   };
 }
 
+// 돌봄 일정 한 건에 대해 화면에서 필요한 상태 메타데이터를 계산합니다.
+// 남은 날짜, 지연 여부, 반복 일정 실패 상태, 담당자 라벨, 알림 정책을 한 번에 만들어 줍니다.
 export function buildCarePlanMetadata(
   schedule: CareScheduleLike,
   viewerId: bigint,
@@ -131,6 +145,8 @@ export function buildCarePlanMetadata(
   };
 }
 
+// 원본 일정 데이터에 계산된 carePlan 블록을 붙입니다.
+// 라우트 응답에서 이 함수를 통과시키면 모바일은 날짜 계산을 다시 하지 않고 표시만 담당합니다.
 export function decorateCareSchedule<T extends CareScheduleLike>(
   schedule: T,
   viewerId: bigint,
@@ -142,6 +158,8 @@ export function decorateCareSchedule<T extends CareScheduleLike>(
   };
 }
 
+// 새 반려견을 등록했을 때 기본 돌봄 일정을 생성합니다.
+// 나이에 따라 백신과 검진 주기를 다르게 잡고, 이미 같은 타입의 pending 일정이 있으면 중복 생성을 피합니다.
 export async function generateDefaultCareSchedules(tx: Tx, dogId: bigint, baseDate: Date, createdBy?: bigint) {
   const dog = await tx.dog.findUniqueOrThrow({ where: { id: dogId } });
   const ageYears = dog.birthDate ? Math.max(0, (baseDate.getTime() - dog.birthDate.getTime()) / (365.25 * dayMs)) : 3;

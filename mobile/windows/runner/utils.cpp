@@ -1,3 +1,7 @@
+// 이 파일은 Windows runner에서 반복해서 쓰는 작은 유틸리티 함수를 구현합니다.
+// 문자열 변환, 명령행 처리처럼 Win32 API 주변의 보조 로직을 한곳에 둡니다.
+// 플랫폼 API 호출이 들어가므로 인코딩과 메모리 수명에 주의해서 수정해야 합니다.
+
 #include "utils.h"
 
 #include <flutter_windows.h>
@@ -7,6 +11,8 @@
 
 #include <iostream>
 
+// 디버거 실행이나 flutter run 환경에서 표준 출력이 보이도록 콘솔을 연결합니다.
+// 로그를 확인할 수 있어 Windows runner 문제를 디버깅하기 쉬워집니다.
 void CreateAndAttachConsole() {
   if (::AllocConsole()) {
     FILE *unused;
@@ -21,6 +27,8 @@ void CreateAndAttachConsole() {
   }
 }
 
+// Windows의 UTF-16 명령행 인자를 Flutter 엔진에 전달할 UTF-8 문자열 목록으로 바꿉니다.
+// 첫 번째 인자는 실행 파일 이름이므로 Dart 엔트리포인트 인자에서는 제외합니다.
 std::vector<std::string> GetCommandLineArguments() {
   // Convert the UTF-16 command line arguments to UTF-8 for the Engine to use.
   int argc;
@@ -41,6 +49,8 @@ std::vector<std::string> GetCommandLineArguments() {
   return command_line_arguments;
 }
 
+// Win32 API가 쓰는 UTF-16 문자열을 Flutter/Dart 쪽에서 다루기 쉬운 UTF-8 문자열로 변환합니다.
+// 변환 실패나 null 입력은 빈 문자열로 처리해 호출부가 예외 없이 진행하게 합니다.
 std::string Utf8FromUtf16(const wchar_t* utf16_string) {
   if (utf16_string == nullptr) {
     return std::string();

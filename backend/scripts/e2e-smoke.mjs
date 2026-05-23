@@ -1,3 +1,7 @@
+// 이 스크립트는 백엔드 API와 주요 앱 흐름이 실제 HTTP 요청으로 동작하는지 확인하는 스모크 테스트입니다.
+// 회원가입, 로그인, 반려견 생성, 기록 작성처럼 사용자가 처음 겪는 흐름을 순서대로 호출합니다.
+// 데이터베이스와 서버가 필요한 검증이므로 로컬 실행 전 환경 변수가 준비되어 있는지 확인해야 합니다.
+
 // 스모크 테스트: 전체 API 흐름을 간단히 검증하는 E2E 테스트
 
 const apiBaseUrl = (
@@ -8,12 +12,16 @@ const keepData = process.env.SMOKE_KEEP_DATA === "1";
 let smokeEmail;
 let smokeMemberEmail;
 
+// 스모크 테스트 안에서 기대 조건을 간단히 표현하는 헬퍼입니다.
+// 실패 시 어떤 흐름이 깨졌는지 바로 보이도록 사람이 읽을 수 있는 메시지를 던집니다.
 function assert(condition, message) {
   if (!condition) {
     throw new Error(message);
   }
 }
 
+// JSON API 요청을 보내고 PawPlan 표준 success/data 응답을 꺼냅니다.
+// 성공 상태가 아니거나 success가 true가 아니면 즉시 실패시켜 뒤 단계가 잘못된 데이터로 진행하지 않게 합니다.
 async function request(method, path, { token, body } = {}) {
   const response = await fetch(`${apiBaseUrl}${path}`, {
     method,
@@ -32,6 +40,8 @@ async function request(method, path, { token, body } = {}) {
   return decoded.data;
 }
 
+// 권한 거부나 검증 실패처럼 실패해야 정상인 요청을 검증합니다.
+// 보안 경계 테스트에서는 성공보다 의도된 실패 상태 코드가 더 중요합니다.
 async function expectRequestFailure(
   method,
   path,
@@ -56,6 +66,8 @@ async function expectRequestFailure(
   return decoded.error;
 }
 
+// 병원 방문 첨부 파일 업로드 경로를 검증하기 위한 multipart 요청 헬퍼입니다.
+// 일반 JSON request와 달리 FormData를 써야 하므로 별도 함수로 분리했습니다.
 async function uploadAttachment(
   path,
   { token, fileType, filename, bytes, mimeType },
@@ -79,6 +91,8 @@ async function uploadAttachment(
   return decoded.data;
 }
 
+// 첨부 파일 다운로드가 실제 바이너리 응답으로 돌아오는지 확인합니다.
+// 파일 메타데이터 저장뿐 아니라 다운로드 라우트와 권한 검사까지 함께 검증합니다.
 async function downloadAttachment(attachmentId, { token }) {
   const response = await fetch(
     `${apiBaseUrl}/attachments/${attachmentId}/download`,
@@ -94,12 +108,16 @@ async function downloadAttachment(attachmentId, { token }) {
   return response.arrayBuffer();
 }
 
+// API 서버 자체가 살아 있는지 먼저 확인합니다.
+// health check가 실패하면 이후 회원가입/기록 생성 실패 원인이 환경 문제인지 바로 구분할 수 있습니다.
 async function healthCheck() {
   const response = await fetch(`${rootUrl}/health`);
   const data = await response.json();
   assert(response.ok && data.ok === true, "health check failed");
 }
 
+// 실제 사용자 흐름 순서대로 API를 호출하는 스모크 테스트 본문입니다.
+// 회원가입부터 협업, 기록, 첨부, 리포트, 삭제 정리까지 MVP 핵심 경로를 넓게 확인합니다.
 async function main() {
   await healthCheck();
 
@@ -676,6 +694,8 @@ async function main() {
   );
 }
 
+// 스모크 테스트가 만든 임시 사용자와 반려견 데이터를 정리합니다.
+// SMOKE_KEEP_DATA=1이면 디버깅을 위해 남기고, 기본값에서는 다음 실행에 영향을 주지 않도록 삭제합니다.
 async function cleanup() {
   if (keepData || !smokeEmail) return;
   const { PrismaClient } = await import("@prisma/client");

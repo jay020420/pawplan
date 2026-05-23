@@ -1,3 +1,7 @@
+// 이 파일은 품종과 체급별 비용 예측에 쓰이는 기준 프로필 데이터를 정의합니다.
+// 의료비, 미용, 사료, 예방 관리처럼 비용 모델이 참조하는 기본 계수를 한곳에 모아둡니다.
+// 새 품종이나 비용 기준을 추가할 때는 costForecast 로직과 설명 문구가 같은 의미를 유지해야 합니다.
+
 export type BreedSizeClass = "toy" | "small" | "medium" | "large";
 
 export type BreedSource = {
@@ -54,10 +58,14 @@ const akcMixedResearch: BreedSource = {
   url: "https://www.akc.org/expert-advice/dog-breeds/mixed-breed-purebred-health/",
 };
 
+// 타입스크립트가 각 품종 정의를 BreedProfile로 강하게 검사하도록 돕는 작은 래퍼입니다.
+// 런타임 변환은 하지 않고, 데이터 입력 시 필수 필드 누락을 컴파일 단계에서 잡는 역할만 합니다.
 function profile(definition: BreedProfile): BreedProfile {
   return definition;
 }
 
+// 비용 예측 엔진이 참조하는 품종별 기본 프로필 목록입니다.
+// 각 프로필은 체급, 기대수명, 미용비, 건강 리스크, 설명 출처를 함께 갖고 있어 예측 근거 카드로 이어집니다.
 const profiles = [
   profile({
     key: "poodle",
@@ -511,12 +519,16 @@ const profiles = [
 ] as const satisfies readonly BreedProfile[];
 
 const aliasMap = new Map<string, BreedProfile>();
+// 사용자가 입력할 수 있는 한글/영문/붙여쓰기 품종명을 같은 프로필로 매칭하기 위한 별칭 색인입니다.
+// normalizeBreedName을 거친 값을 key로 사용해 공백이나 하이픈 차이를 흡수합니다.
 for (const breedProfile of profiles) {
   for (const alias of breedProfile.aliases) {
     aliasMap.set(normalizeBreedName(alias), breedProfile);
   }
 }
 
+// 품종 입력값을 매칭용 문자열로 정규화합니다.
+// 대소문자, 공백, 하이픈, 슬래시, 괄호를 제거해 사용자가 조금 다르게 입력해도 같은 품종으로 찾습니다.
 export function normalizeBreedName(value: string | null | undefined) {
   return (value ?? "")
     .trim()
@@ -524,6 +536,8 @@ export function normalizeBreedName(value: string | null | undefined) {
     .replace(/[\s\-_/()]/g, "");
 }
 
+// 체중을 기준으로 기본 체급을 추정합니다.
+// 품종을 정확히 찾지 못했을 때 fallback 프로필을 고르기 위한 기준입니다.
 export function sizeClassFromWeight(weightKg: number): BreedSizeClass {
   if (weightKg <= 4) return "toy";
   if (weightKg <= 10) return "small";
@@ -531,6 +545,7 @@ export function sizeClassFromWeight(weightKg: number): BreedSizeClass {
   return "large";
 }
 
+// 체급 코드를 사용자 설명에 들어갈 한국어 라벨로 바꿉니다.
 export function sizeClassLabel(sizeClass: BreedSizeClass) {
   return (
     {
@@ -542,6 +557,8 @@ export function sizeClassLabel(sizeClass: BreedSizeClass) {
   )[sizeClass];
 }
 
+// 품종 매칭에 실패했을 때 체중에 맞는 믹스견/일반견 프로필을 고릅니다.
+// 알 수 없는 품종이라도 예측을 중단하지 않고 보수적인 기본값으로 계속 계산합니다.
 function fallbackProfileForWeight(weightKg: number) {
   const sizeClass = sizeClassFromWeight(weightKg);
   if (sizeClass === "medium") {
@@ -553,6 +570,8 @@ function fallbackProfileForWeight(weightKg: number) {
   return profiles.find((item) => item.key === "mixed") ?? profiles[0];
 }
 
+// 사용자 입력 품종과 체중으로 최종 품종 프로필을 결정합니다.
+// exact, mixed, size_fallback, unknown을 구분해 예측 결과 설명에서 신뢰도 맥락을 보여줍니다.
 export function resolveBreedProfile(
   breed: string | null | undefined,
   weightKg: number,

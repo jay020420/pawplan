@@ -1,3 +1,7 @@
+// 이 스크립트는 비용 예측 엔진의 주요 시나리오가 깨지지 않았는지 확인합니다.
+// 품종, 나이, 체중, 건강 이벤트 조합별로 예상 비용 범위와 설명을 검증합니다.
+// costForecast의 산식이나 기준 데이터를 수정하면 결과 기대값도 함께 검토해야 합니다.
+
 import assert from "node:assert/strict";
 import { recalculateCostForecasts } from "../src/domain/costForecast.js";
 
@@ -16,10 +20,14 @@ type ScenarioSeed = {
   dog?: Record<string, unknown>;
 };
 
+// 현재 시점 기준 과거 날짜를 만드는 테스트 헬퍼입니다.
+// 비용 예측 로직은 최근 90일과 365일을 나누므로 daysAgo 값으로 시나리오를 명확히 구성합니다.
 function daysAgo(days: number) {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 }
 
+// 실제 Prisma 대신 필요한 메서드만 가진 가짜 트랜잭션 객체로 예측 엔진을 실행합니다.
+// DB 없이도 산식과 응답 구조를 빠르게 검증할 수 있어 도메인 변경 회귀를 잡기 쉽습니다.
 async function runForecast(seed: ScenarioSeed = {}) {
   const created: Record<string, any>[] = [];
   const dog = {
@@ -59,6 +67,8 @@ async function runForecast(seed: ScenarioSeed = {}) {
     },
     costForecast: {
       findMany: async () => seed.priorForecasts ?? [],
+      // createMany에 들어온 데이터를 배열에 모아 최종 예측 row를 직접 검사합니다.
+      // 실제 DB 저장 대신 메모리 캡처를 쓰면 테스트가 빠르고 재현 가능해집니다.
       createMany: async ({ data }: { data: Record<string, any>[] }) => {
         created.push(...data);
         return { count: data.length };
@@ -78,6 +88,8 @@ async function runForecast(seed: ScenarioSeed = {}) {
   };
 }
 
+// 모든 시나리오가 공통으로 만족해야 하는 예측 결과 형태를 검증합니다.
+// basic/caution/high_risk 관계, 금액 합계, 설명 메타데이터가 깨지면 여기서 바로 실패합니다.
 function assertForecastShape(result: Awaited<ReturnType<typeof runForecast>>) {
   assert.equal(result.rows.length, 3, "forecast should create 3 scenarios");
   assert.ok(result.basic.monthlyEstimate > 0, "basic estimate should be > 0");
@@ -137,6 +149,8 @@ function assertForecastShape(result: Awaited<ReturnType<typeof runForecast>>) {
   );
 }
 
+// 대표 비용 예측 시나리오를 순서대로 실행합니다.
+// 기본값, 의료 압력, 이상치, 보험, 과거 예측 보정까지 모델의 주요 분기를 한 번에 확인합니다.
 async function main() {
   const baseline = await runForecast();
   assertForecastShape(baseline);

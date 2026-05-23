@@ -1,3 +1,7 @@
+// 이 파일은 PawPlan 앱의 주요 데이터 API를 한곳에 모아둔 라우트 계층입니다.
+// 반려견, 보호자, 기록, 일정, 리포트, 가족 협업 데이터를 HTTP 요청 단위로 읽고 씁니다.
+// 권한과 민감 기록 노출 규칙이 함께 얽혀 있으므로 새 엔드포인트를 추가할 때는 협업 도메인 규칙도 같이 확인해야 합니다.
+
 import { Router } from "express";
 import { Prisma } from "@prisma/client";
 import fs from "node:fs";
@@ -68,10 +72,14 @@ const attachmentUpload = multer({
   limits: { fileSize: 8 * 1024 * 1024 },
 });
 
+// 인증 미들웨어가 넣어 둔 사용자 ID를 라우트 내부에서 짧게 꺼내 쓰는 헬퍼입니다.
+// 모든 앱 API는 requireAuth 이후에 실행되므로 여기서는 요청자가 존재한다고 가정합니다.
 function userId(req: AuthedRequest) {
   return req.userId;
 }
 
+// 반려견 데이터를 읽을 수 있는지 확인합니다.
+// 주 보호자이거나 활성 가족 멤버이면 조회를 허용하고, 아니면 존재하지 않는 것처럼 404를 돌려줍니다.
 async function requireDogAccess(ownerId: bigint, dogId: bigint) {
   const dog = await prisma.dog.findFirst({
     where: {
@@ -88,6 +96,8 @@ async function requireDogAccess(ownerId: bigint, dogId: bigint) {
   return dog;
 }
 
+// 가족 멤버 관리처럼 소유자 권한이 필요한 작업에서 사용합니다.
+// primaryOwner 또는 owner 역할 멤버만 통과시켜 역할 변경 권한이 넓어지지 않게 합니다.
 async function requireDogOwnerAccess(ownerId: bigint, dogId: bigint) {
   const dog = await prisma.dog.findFirst({
     where: {
@@ -108,6 +118,8 @@ async function requireDogOwnerAccess(ownerId: bigint, dogId: bigint) {
   return dog;
 }
 
+// 기록 생성과 수정처럼 쓰기 권한이 필요한 작업에서 사용합니다.
+// viewer는 읽기만 가능하고, owner와 editor만 실제 데이터 변경을 수행할 수 있습니다.
 async function requireDogWriteAccess(userId: bigint, dogId: bigint) {
   const dog = await prisma.dog.findFirst({
     where: {
@@ -132,6 +144,8 @@ async function requireDogWriteAccess(userId: bigint, dogId: bigint) {
   return dog;
 }
 
+// 현재 사용자가 특정 반려견에 대해 어떤 역할인지 계산합니다.
+// 이 값은 민감 기록 필터링과 UI에 내려줄 collaboration 메타데이터의 기준이 됩니다.
 async function dogAccessRole(userId: bigint, dog: { id: bigint; primaryOwnerId: bigint }) {
   if (dog.primaryOwnerId === userId) return "owner";
   const membership = await prisma.dogMembership.findFirst({
@@ -141,12 +155,16 @@ async function dogAccessRole(userId: bigint, dog: { id: bigint; primaryOwnerId: 
   return (membership?.role as AccessRole | undefined) ?? null;
 }
 
+// 읽기 권한 검증과 역할 계산을 한 번에 수행하는 공통 진입점입니다.
+// 라우트마다 같은 접근 검사를 반복하지 않도록 반려견과 역할을 함께 반환합니다.
 async function dogAccessContext(viewerId: bigint, dogId: bigint) {
   const dog = await requireDogAccess(viewerId, dogId);
   const role = await dogAccessRole(viewerId, dog);
   return { dog, role };
 }
 
+// 기록 작성자나 담당자 정보를 화면에 표시하기 위해 가족 구성원 사전을 만듭니다.
+// 기록에 남아 있지만 현재 멤버 목록에 없는 사용자도 extraUserIds로 보강해 이름이 비지 않게 합니다.
 async function loadDogUserDirectory(dogId: bigint, extraUserIds: Array<bigint | null | undefined> = []) {
   const memberships = await prisma.dogMembership.findMany({
     where: { dogId, status: "active" },
@@ -168,6 +186,8 @@ async function loadDogUserDirectory(dogId: bigint, extraUserIds: Array<bigint | 
   return directory;
 }
 
+// 일정 담당자로 지정할 수 있는 사용자인지 확인합니다.
+// 빈 값은 담당자 해제로 처리하고, 값이 있으면 해당 반려견의 활성 가족 구성원이어야 합니다.
 async function parseAssignableUserId(
   value: unknown,
   dogId: bigint,
@@ -196,6 +216,8 @@ async function parseAssignableUserId(
   return assignedTo;
 }
 
+// 가족 멤버 역할 입력값을 서버가 허용하는 세 가지 값으로 제한합니다.
+// 잘못된 문자열이 데이터베이스에 들어가면 권한 판단 전체가 흔들리므로 라우트 입구에서 막습니다.
 function normalizeMembershipRole(value: unknown) {
   if (value === "owner" || value === "editor" || value === "viewer") {
     return value;
@@ -207,6 +229,8 @@ function normalizeMembershipRole(value: unknown) {
   );
 }
 
+// 멤버십 자체를 수정하거나 제거할 때 해당 멤버십이 속한 반려견의 owner인지 확인합니다.
+// membershipId만으로 접근하면 다른 반려견의 가족 관계를 건드릴 수 있으므로 dogId 기준 권한 검사를 한 번 더 수행합니다.
 async function requireMembershipOwnerAccess(ownerId: bigint, membershipId: bigint) {
   const membership = await prisma.dogMembership.findUnique({
     where: { id: membershipId },
@@ -218,6 +242,8 @@ async function requireMembershipOwnerAccess(ownerId: bigint, membershipId: bigin
   return membership;
 }
 
+// 돌봄 일정 단건을 읽을 수 있는지 확인합니다.
+// 일정은 반려견에 종속된 데이터이므로 scheduleId를 dogId로 환원한 뒤 반려견 읽기 권한을 적용합니다.
 async function requireScheduleAccess(ownerId: bigint, scheduleId: bigint) {
   const schedule = await prisma.careSchedule.findUnique({
     where: { id: scheduleId },
@@ -227,6 +253,8 @@ async function requireScheduleAccess(ownerId: bigint, scheduleId: bigint) {
   return schedule;
 }
 
+// 돌봄 일정 수정, 완료, 건너뛰기처럼 상태를 바꾸는 작업에서 사용하는 권한 검사입니다.
+// viewer가 일정 상태를 바꾸지 못하도록 반려견 쓰기 권한까지 확인합니다.
 async function requireScheduleWriteAccess(ownerId: bigint, scheduleId: bigint) {
   const schedule = await prisma.careSchedule.findUnique({
     where: { id: scheduleId },
@@ -236,6 +264,8 @@ async function requireScheduleWriteAccess(ownerId: bigint, scheduleId: bigint) {
   return schedule;
 }
 
+// 질환 단건 접근 권한을 확인합니다.
+// 현재 질환 목록 API는 민감 필터를 목록 조회에서 적용하지만, 단건 접근도 같은 반려견 권한을 먼저 통과해야 합니다.
 async function requireConditionAccess(ownerId: bigint, conditionId: bigint) {
   const condition = await prisma.dogCondition.findUnique({
     where: { id: conditionId },
@@ -245,6 +275,8 @@ async function requireConditionAccess(ownerId: bigint, conditionId: bigint) {
   return condition;
 }
 
+// 질환 생성 이후 수정/삭제 작업에서 쓰는 권한 검사입니다.
+// 질환 정보는 비용 예측과 건강 리포트에 영향을 주므로 쓰기 권한 없는 가족 구성원은 변경할 수 없습니다.
 async function requireConditionWriteAccess(ownerId: bigint, conditionId: bigint) {
   const condition = await prisma.dogCondition.findUnique({
     where: { id: conditionId },
@@ -254,6 +286,8 @@ async function requireConditionWriteAccess(ownerId: bigint, conditionId: bigint)
   return condition;
 }
 
+// 복약 단건 접근 권한을 확인합니다.
+// 약 정보는 민감할 수 있으므로 라우트가 필요할 때 이 함수를 통해 반려견 접근권한을 먼저 검증합니다.
 async function requireMedicationAccess(ownerId: bigint, medicationId: bigint) {
   const medication = await prisma.dogMedication.findUnique({
     where: { id: medicationId },
@@ -264,6 +298,8 @@ async function requireMedicationAccess(ownerId: bigint, medicationId: bigint) {
   return medication;
 }
 
+// 복약 수정과 삭제를 위한 권한 검사입니다.
+// medicationId에서 dogId를 찾고, 해당 반려견에 대한 owner/editor 권한을 요구합니다.
 async function requireMedicationWriteAccess(ownerId: bigint, medicationId: bigint) {
   const medication = await prisma.dogMedication.findUnique({
     where: { id: medicationId },
@@ -274,6 +310,8 @@ async function requireMedicationWriteAccess(ownerId: bigint, medicationId: bigin
   return medication;
 }
 
+// PATCH 요청에서 날짜 필드를 구분해서 처리합니다.
+// 필드가 없으면 변경하지 않고, null 또는 빈 문자열이면 날짜를 비우며, 값이 있으면 Date로 검증합니다.
 function patchOptionalDate(body: Record<string, unknown>, key: string) {
   if (!Object.prototype.hasOwnProperty.call(body, key)) return undefined;
   const value = body[key];
@@ -281,10 +319,14 @@ function patchOptionalDate(body: Record<string, unknown>, key: string) {
   return optionalDate(value);
 }
 
+// 반복 일정의 다음 날짜를 만들 때 사용하는 날짜 더하기 헬퍼입니다.
+// 라우트 파일 내부에서는 시간대 보정이 아니라 기존 dueDate에서 반복 주기만 이동하는 용도입니다.
 function addDays(base: Date, days: number) {
   return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
+// 첨부 파일 타입 입력값을 허용 목록으로 제한합니다.
+// 알 수 없는 타입은 거부하지 않고 other로 낮춰 저장해 업로드 흐름을 막지 않습니다.
 function normalizeAttachmentType(value: unknown) {
   if (typeof value !== "string" || !attachmentFileTypes.has(value)) {
     return "other";
@@ -292,6 +334,8 @@ function normalizeAttachmentType(value: unknown) {
   return value;
 }
 
+// DB에 저장된 상대 파일 경로를 실제 업로드 루트 아래의 절대 경로로 변환합니다.
+// 경로 조작 문자열이 들어와도 uploadRoot 밖으로 빠져나가지 못하게 방어합니다.
 function resolveUploadPath(fileUrl: string) {
   const absolute = path.resolve(uploadRoot, fileUrl);
   if (
@@ -303,6 +347,8 @@ function resolveUploadPath(fileUrl: string) {
   return absolute;
 }
 
+// 첨부 파일 삭제 시 실제 파일 시스템에서도 파일을 제거합니다.
+// 이미 파일이 없어진 ENOENT 상황은 삭제 완료와 같은 상태로 보고 무시합니다.
 async function deleteAttachmentFile(fileUrl: string) {
   try {
     await fsp.unlink(resolveUploadPath(fileUrl));
@@ -311,6 +357,8 @@ async function deleteAttachmentFile(fileUrl: string) {
   }
 }
 
+// 완료 또는 건너뛰기 처리된 반복 일정의 다음 회차를 생성합니다.
+// 기존 일정의 타입, 제목, 담당자, 알림 설정을 그대로 이어받아 반복 관리 흐름이 끊기지 않게 합니다.
 async function createNextRecurringSchedule(
   schedule: Awaited<ReturnType<typeof requireScheduleAccess>>,
   createdBy: bigint,
@@ -333,6 +381,8 @@ async function createNextRecurringSchedule(
   });
 }
 
+// 건강 로그 단건 조회 권한을 확인합니다.
+// 민감 건강 로그는 owner/editor 또는 작성자만 볼 수 있도록 단건 경로에서도 같은 규칙을 적용합니다.
 async function requireHealthLogAccess(ownerId: bigint, logId: bigint) {
   const log = await prisma.healthLog.findUnique({ where: { id: logId } });
   if (!log) throw new HttpError(404, "NOT_FOUND", "health log not found");
@@ -350,6 +400,8 @@ async function requireHealthLogAccess(ownerId: bigint, logId: bigint) {
   return log;
 }
 
+// 건강 로그 수정/삭제 권한을 확인합니다.
+// 민감 여부와 관계없이 데이터 변경은 반려견 쓰기 권한이 있는 사용자만 수행할 수 있습니다.
 async function requireHealthLogWriteAccess(ownerId: bigint, logId: bigint) {
   const log = await prisma.healthLog.findUnique({ where: { id: logId } });
   if (!log) throw new HttpError(404, "NOT_FOUND", "health log not found");
@@ -357,6 +409,8 @@ async function requireHealthLogWriteAccess(ownerId: bigint, logId: bigint) {
   return log;
 }
 
+// 병원 방문 기록 단건 조회 권한을 확인합니다.
+// 민감 방문 기록이 URL 직접 접근으로 노출되지 않도록 작성자/역할 규칙을 재검사합니다.
 async function requireMedicalVisitAccess(ownerId: bigint, visitId: bigint) {
   const visit = await prisma.medicalVisit.findUnique({
     where: { id: visitId },
@@ -376,6 +430,8 @@ async function requireMedicalVisitAccess(ownerId: bigint, visitId: bigint) {
   return visit;
 }
 
+// 병원 방문 기록 수정/삭제 권한을 확인합니다.
+// 방문 기록은 첨부와 비용 연결까지 영향을 주므로 owner/editor 권한이 필요합니다.
 async function requireMedicalVisitWriteAccess(ownerId: bigint, visitId: bigint) {
   const visit = await prisma.medicalVisit.findUnique({
     where: { id: visitId },
@@ -385,6 +441,8 @@ async function requireMedicalVisitWriteAccess(ownerId: bigint, visitId: bigint) 
   return visit;
 }
 
+// 첨부 파일 조회 권한을 확인합니다.
+// 파일 자체에는 dogId가 없으므로 연결된 병원 방문 기록을 통해 반려견 접근 권한을 확인합니다.
 async function requireAttachmentAccess(ownerId: bigint, attachmentId: bigint) {
   const attachment = await prisma.medicalVisitAttachment.findUnique({
     where: { id: attachmentId },
@@ -396,6 +454,8 @@ async function requireAttachmentAccess(ownerId: bigint, attachmentId: bigint) {
   return attachment;
 }
 
+// 첨부 파일 업로드/삭제 권한을 확인합니다.
+// 파일 변경은 병원 방문 기록 변경과 같은 수준의 쓰기 권한으로 다룹니다.
 async function requireAttachmentWriteAccess(ownerId: bigint, attachmentId: bigint) {
   const attachment = await prisma.medicalVisitAttachment.findUnique({
     where: { id: attachmentId },
@@ -407,6 +467,8 @@ async function requireAttachmentWriteAccess(ownerId: bigint, attachmentId: bigin
   return attachment;
 }
 
+// 비용 기록 단건 조회 권한을 확인합니다.
+// 민감 비용은 목록뿐 아니라 상세 URL에서도 동일하게 숨겨야 하므로 canViewSensitiveRecord를 적용합니다.
 async function requireExpenseAccess(ownerId: bigint, expenseId: bigint) {
   const expense = await prisma.expense.findUnique({ where: { id: expenseId } });
   if (!expense) throw new HttpError(404, "NOT_FOUND", "expense not found");
@@ -424,6 +486,8 @@ async function requireExpenseAccess(ownerId: bigint, expenseId: bigint) {
   return expense;
 }
 
+// 비용 기록 수정/삭제 권한을 확인합니다.
+// 비용 변경은 예측 결과를 바꾸므로 반려견 쓰기 권한이 있는 사용자만 허용합니다.
 async function requireExpenseWriteAccess(ownerId: bigint, expenseId: bigint) {
   const expense = await prisma.expense.findUnique({ where: { id: expenseId } });
   if (!expense) throw new HttpError(404, "NOT_FOUND", "expense not found");
@@ -431,12 +495,16 @@ async function requireExpenseWriteAccess(ownerId: bigint, expenseId: bigint) {
   return expense;
 }
 
+// 목록 API의 page와 pageSize를 정규화합니다.
+// pageSize는 최대 100으로 제한해 한 번의 요청이 너무 큰 DB 조회가 되지 않게 합니다.
 function parsePaging(req: AuthedRequest) {
   const page = Math.max(1, Number(req.query.page ?? 1));
   const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize ?? 20)));
   return { page, pageSize, skip: (page - 1) * pageSize };
 }
 
+// 타임라인 API에서 허용하는 기록 타입 필터를 정규화합니다.
+// 알 수 없는 값은 필터 없음으로 처리해 클라이언트 입력 오류가 서버 오류로 번지지 않게 합니다.
 function timelineType(value: unknown) {
   if (value === "health" || value === "health_log") return "health_log";
   if (value === "visit" || value === "medical_visit") return "medical_visit";
@@ -444,6 +512,8 @@ function timelineType(value: unknown) {
   return "all";
 }
 
+// Prisma JsonValue를 응답에 안전하게 실을 수 있는 일반 객체로 좁힙니다.
+// null, 배열, 원시값은 메타데이터 객체가 아니므로 화면에서 바로 펼치지 않게 합니다.
 function jsonRecord(value: Prisma.JsonValue | null | undefined) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -451,6 +521,8 @@ function jsonRecord(value: Prisma.JsonValue | null | undefined) {
   return value as Prisma.JsonObject;
 }
 
+// 방문 리포트 모델을 모바일 앱이 바로 렌더링하기 쉬운 응답 형태로 바꿉니다.
+// JSON 필드에 저장된 섹션 데이터를 펼치고, 리포트 본문과 고지 문구를 함께 내려줍니다.
 function visitReportResponse(
   report: Awaited<ReturnType<typeof prisma.visitReport.findFirst>>,
 ) {
@@ -471,6 +543,8 @@ function visitReportResponse(
   };
 }
 
+// 건강 로그, 비용, 병원 방문처럼 공통 필드가 있는 기록을 표준 응답으로 변환합니다.
+// 작성자, 민감 기록, 담당자 정보를 collaboration 블록에 묶어 클라이언트가 같은 방식으로 표시하게 합니다.
 function recordResponse<T extends {
   createdBy?: bigint | null;
   createdAt?: Date | null;
@@ -493,6 +567,8 @@ function recordResponse<T extends {
   };
 }
 
+// 감사 로그가 현재 사용자에게 보여도 되는지 판단합니다.
+// 민감 기록과 관련된 이벤트는 작성자나 owner/editor만 보게 해 viewer에게 간접 노출되지 않도록 합니다.
 function auditEventVisible<T extends {
   actorId: bigint | null;
   metadata: Prisma.JsonValue | null;
@@ -506,6 +582,8 @@ function auditEventVisible<T extends {
   });
 }
 
+// 감사 로그 모델을 활동 피드 응답으로 변환합니다.
+// actorLabel과 viewerIsActor를 함께 내려 UI가 내 활동과 가족 활동을 구분할 수 있게 합니다.
 function auditEventResponse<T extends {
   actorId: bigint | null;
   action: string;
@@ -524,6 +602,8 @@ function auditEventResponse<T extends {
   };
 }
 
+// 돌봄 일정 응답에 담당자와 작성자 메타데이터를 붙입니다.
+// 일정 자체의 날짜/상태와 협업 정보를 분리해 모바일 화면이 역할별 표시를 안정적으로 처리하게 합니다.
 function careScheduleResponse<T extends {
   id: bigint;
   scheduleType: string;
@@ -566,6 +646,8 @@ function careScheduleResponse<T extends {
   };
 }
 
+// 비용 예측 row를 API 응답용 요약 객체로 바꿉니다.
+// breakdown과 assumptions는 JSON 구조라서 화면이 설명, 신뢰도, 범위를 바로 읽을 수 있게 펼칩니다.
 function forecastResponse(
   row: Awaited<ReturnType<typeof latestForecasts>>["basic"],
 ) {
@@ -588,6 +670,8 @@ function forecastResponse(
   };
 }
 
+// 온보딩 전용 반려견 생성 API입니다.
+// 첫 반려견을 만들면서 owner 멤버십, 초기 건강 정보, 기본 돌봄 일정, 비용 예측까지 한 트랜잭션 흐름으로 준비합니다.
 appRoutes.post(
   "/onboarding/dogs",
   asyncHandler(async (req, res) => {
@@ -595,7 +679,11 @@ appRoutes.post(
     const dogInput = req.body.dog ?? {};
     const baseDate = optionalDate(req.body.baseDate) ?? new Date();
 
+    // 첫 반려견 생성은 여러 테이블을 한꺼번에 준비하므로 트랜잭션으로 묶습니다.
+    // 중간 단계가 실패하면 반려견만 만들어지고 일정/예측이 없는 불완전한 온보딩 상태를 남기지 않습니다.
     const result = await prisma.$transaction(async (tx) => {
+      // 사용자가 입력한 최소 프로필을 Dog 원본 레코드로 저장합니다.
+      // 이후 기본 일정 생성과 비용 예측은 이 dog.id를 기준으로 같은 트랜잭션 안에서 이어집니다.
       const dog = await tx.dog.create({
         data: {
           primaryOwnerId: ownerId,
@@ -618,6 +706,8 @@ appRoutes.post(
             typeof dogInput.notes === "string" ? dogInput.notes : undefined,
         },
       });
+      // 온보딩을 수행한 사용자를 즉시 owner 멤버로 등록합니다.
+      // 협업 권한 검사는 dog_memberships를 기준으로 동작하므로 첫 반려견도 같은 권한 경로를 타야 합니다.
       await tx.dogMembership.create({
         data: {
           dogId: dog.id,
@@ -629,6 +719,8 @@ appRoutes.post(
         },
       });
 
+      // 온보딩 요청에 초기 질환 목록이 포함된 경우 함께 저장합니다.
+      // 현재 모바일 화면은 빈 목록을 보내지만, API는 초기 데이터 마이그레이션이나 확장 화면을 대비해 배열을 허용합니다.
       for (const condition of Array.isArray(req.body.conditions)
         ? req.body.conditions
         : []) {
@@ -658,6 +750,8 @@ appRoutes.post(
         });
       }
 
+      // 온보딩 요청에 초기 복약 목록이 포함된 경우 함께 저장합니다.
+      // 복약 정보는 방문 리포트와 비용 예측 모두에 영향을 줄 수 있어 반려견 생성 시점부터 연결합니다.
       for (const medication of Array.isArray(req.body.medications)
         ? req.body.medications
         : []) {
@@ -691,6 +785,8 @@ appRoutes.post(
         });
       }
 
+      // 신규 반려견이 바로 사용할 수 있도록 기본 케어 일정과 첫 비용 예측을 생성합니다.
+      // 응답에는 전체 예측 row가 아니라 화면 초기 요약에 필요한 숫자만 내려보냅니다.
       const generatedScheduleCount = await generateDefaultCareSchedules(
         tx,
         dog.id,
@@ -717,6 +813,8 @@ appRoutes.post(
   }),
 );
 
+// 온보딩 이후 추가 반려견을 등록하는 API입니다.
+// 생성자에게 owner 멤버십을 즉시 부여해 이후 모든 반려견 단위 권한 검사와 같은 규칙을 타게 합니다.
 appRoutes.post(
   "/dogs",
   asyncHandler(async (req, res) => {
@@ -761,6 +859,8 @@ appRoutes.post(
   }),
 );
 
+// 현재 사용자가 접근할 수 있는 모든 반려견 목록을 반환합니다.
+// 직접 소유한 반려견과 가족 멤버로 참여 중인 반려견을 함께 보여주는 앱 홈의 기본 데이터입니다.
 appRoutes.get(
   "/dogs",
   asyncHandler(async (req, res) => {
@@ -782,6 +882,8 @@ appRoutes.get(
   }),
 );
 
+// 반려견 상세 조회 API입니다.
+// 단순 조회라도 가족 멤버 권한 검사를 거쳐 URL만 아는 사용자가 데이터를 볼 수 없게 합니다.
 appRoutes.get(
   "/dogs/:dogId",
   asyncHandler(async (req, res) => {
@@ -795,6 +897,8 @@ appRoutes.get(
   }),
 );
 
+// 반려견 프로필 수정 API입니다.
+// 프로필 값은 비용 예측과 돌봄 일정의 기준이 되므로 owner 권한만 허용하고 수정 후 예측을 다시 계산합니다.
 appRoutes.patch(
   "/dogs/:dogId",
   asyncHandler(async (req, res) => {
@@ -830,6 +934,8 @@ appRoutes.patch(
   }),
 );
 
+// 반려견 삭제 전에 함께 지워질 데이터 규모를 보여주는 미리보기 API입니다.
+// 삭제가 되돌리기 어려운 작업이므로 화면에서 기록 수와 첨부 용량을 먼저 안내할 수 있게 합니다.
 appRoutes.get(
   "/dogs/:dogId/delete-preview",
   asyncHandler(async (req, res) => {
@@ -883,6 +989,8 @@ appRoutes.get(
   }),
 );
 
+// 반려견 삭제 API입니다.
+// 데이터베이스 삭제 뒤 남아 있는 첨부 파일도 파일 시스템에서 제거해 저장소 찌꺼기가 남지 않게 합니다.
 appRoutes.delete(
   "/dogs/:dogId",
   asyncHandler(async (req, res) => {
@@ -908,6 +1016,8 @@ appRoutes.delete(
   }),
 );
 
+// 가족 멤버 목록 API입니다.
+// 화면의 협업 패널과 담당자 선택지가 같은 활성 멤버 목록을 기준으로 움직이게 합니다.
 appRoutes.get(
   "/dogs/:dogId/members",
   asyncHandler(async (req, res) => {
@@ -939,6 +1049,8 @@ appRoutes.get(
   }),
 );
 
+// 가족 멤버 초대 또는 역할 갱신 API입니다.
+// 이미 등록된 이메일이면 멤버십을 되살리거나 역할을 바꾸고, 새 멤버면 owner가 초대한 관계로 저장합니다.
 appRoutes.post(
   "/dogs/:dogId/members",
   asyncHandler(async (req, res) => {
@@ -1002,6 +1114,8 @@ appRoutes.post(
   }),
 );
 
+// 가족 멤버십 역할 또는 상태를 수정하는 API입니다.
+// owner가 자기 자신의 owner 권한을 제거하지 못하게 막아 반려견 데이터가 관리자 없는 상태가 되지 않게 합니다.
 appRoutes.patch(
   "/dog-memberships/:membershipId",
   asyncHandler(async (req, res) => {
@@ -1058,6 +1172,8 @@ appRoutes.patch(
   }),
 );
 
+// 가족 멤버 제거 API입니다.
+// 실제 row를 삭제하지 않고 removed 상태로 바꿔 과거 감사 로그와 작성자 추적을 유지합니다.
 appRoutes.delete(
   "/dog-memberships/:membershipId",
   asyncHandler(async (req, res) => {
@@ -1091,6 +1207,8 @@ appRoutes.delete(
   }),
 );
 
+// 모바일 대시보드가 한 번에 그릴 수 있는 종합 데이터 API입니다.
+// 일정, 최근 기록, 비용 예측, 가족 멤버, 활동 피드, 숨겨진 민감 기록 수를 역할에 맞춰 묶어 내려줍니다.
 appRoutes.get(
   "/dogs/:dogId/dashboard",
   asyncHandler(async (req, res) => {
@@ -1102,6 +1220,8 @@ appRoutes.get(
     const today = new Date();
     const monthStart = new Date(today.getFullYear(), today.getMonth(), 1);
     const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    // 대시보드는 여러 독립 데이터를 한 화면에 보여주므로 병렬 조회로 응답 시간을 줄입니다.
+    // 각 조회는 같은 권한/민감 기록 정책을 사용해 화면 섹션 간 노출 범위가 달라지지 않게 합니다.
     const [
       todaySchedules,
       recentHealthLogs,
@@ -1116,6 +1236,8 @@ appRoutes.get(
       hiddenExpenses,
     ] =
       await Promise.all([
+        // 오늘 탭에는 너무 먼 미래 일정까지 보여주지 않도록 월말까지만 가져옵니다.
+        // 30일 지난 pending 일정은 지연 상태 확인이 필요하므로 함께 포함합니다.
         prisma.careSchedule.findMany({
           where: {
             dogId,
@@ -1128,11 +1250,15 @@ appRoutes.get(
           orderBy: { dueDate: "asc" },
           take: 5,
         }),
+        // 최근 건강 기록은 민감 기록 필터를 먼저 적용합니다.
+        // viewer가 볼 수 없는 기록은 대시보드 요약에도 노출하지 않습니다.
         prisma.healthLog.findMany({
           where: { dogId, ...recordVisibility },
           orderBy: { recordedAt: "desc" },
           take: 5,
         }),
+        // 월간 지출 요약은 현재 달 범위만 사용합니다.
+        // 비용 예측 전체와 달리 대시보드 숫자는 사용자가 바로 확인하는 이번 달 현황입니다.
         prisma.expense.findMany({
           where: {
             dogId,
@@ -1141,17 +1267,23 @@ appRoutes.get(
           },
         }),
         latestForecasts(prisma, dogId),
+        // 멤버 목록은 담당자 라벨과 협업 패널 양쪽에서 재사용됩니다.
+        // userSummarySelect만 포함해 화면에 필요한 최소 사용자 정보만 내려보냅니다.
         prisma.dogMembership.findMany({
           where: { dogId, status: "active" },
           orderBy: [{ role: "asc" }, { createdAt: "asc" }],
           include: { user: { select: userSummarySelect } },
         }),
+        // 감사 로그는 넉넉히 20개를 읽고 아래에서 민감 기록 노출 가능 여부를 다시 필터링합니다.
+        // 일부 이벤트가 숨겨질 수 있으므로 최종 8개보다 크게 가져옵니다.
         prisma.recordAuditEvent.findMany({
           where: { dogId },
           orderBy: { createdAt: "desc" },
           take: 20,
           include: { actor: { select: userSummarySelect } },
         }),
+        // owner/editor는 민감 기록을 볼 수 있으므로 숨김 개수를 계산할 필요가 없습니다.
+        // viewer일 때만 테이블별 숨김 수를 세어 협업 패널에서 "가려진 기록"을 설명합니다.
         canEditRecords
           ? Promise.resolve(0)
           : prisma.dogCondition.count({
@@ -1198,14 +1330,20 @@ appRoutes.get(
               },
             }),
       ]);
+    // 멤버 목록에서 사용자 디렉터리를 만들어 일정/기록 응답의 작성자와 담당자 라벨을 붙입니다.
+    // 각 응답 함수가 DB를 다시 조회하지 않도록 한 번 만든 디렉터리를 공유합니다.
     const userDirectory = buildUserDirectory(
       members.map((membership) => membership.user),
     );
+    // 감사 로그 중 현재 사용자가 볼 수 있는 이벤트만 남깁니다.
+    // 민감 기록의 존재 자체가 간접 노출되지 않도록 metadata의 isSensitive 값까지 확인합니다.
     const recentActivity = rawActivity
       .filter((event) => auditEventVisible(event, ownerId, role))
       .slice(0, 8)
       .map((event) => auditEventResponse(event, ownerId));
 
+    // 이번 달 지출을 카테고리별로 합산해 대시보드 요약에 맞는 간단한 배열로 변환합니다.
+    // Decimal 값은 Number로 바꿔 모바일 JSON 직렬화와 합산 로직을 단순하게 만듭니다.
     const byCategory = Object.values(
       expenses.reduce<Record<string, { category: string; amount: number }>>(
         (acc, expense) => {
@@ -1285,6 +1423,8 @@ appRoutes.get(
   }),
 );
 
+// 질환 목록 조회 API입니다.
+// 민감 표시된 질환은 viewer에게 숨겨지며, 작성자 정보는 recordResponse에서 collaboration 메타데이터로 붙습니다.
 appRoutes.get(
   "/dogs/:dogId/conditions",
   asyncHandler(async (req, res) => {
@@ -1313,6 +1453,8 @@ appRoutes.get(
   }),
 );
 
+// 질환 생성 API입니다.
+// 새 질환은 비용 예측의 위험 요인에도 반영되므로 저장 직후 예측을 다시 계산하고 활동 로그를 남깁니다.
 appRoutes.post(
   "/dogs/:dogId/conditions",
   asyncHandler(async (req, res) => {
@@ -1348,6 +1490,8 @@ appRoutes.post(
   }),
 );
 
+// 질환 수정 API입니다.
+// 민감 여부가 바뀔 수 있으므로 감사 로그에도 새 공개 범위 정보를 함께 기록합니다.
 appRoutes.patch(
   "/conditions/:conditionId",
   asyncHandler(async (req, res) => {
@@ -1391,6 +1535,8 @@ appRoutes.patch(
   }),
 );
 
+// 질환 삭제 API입니다.
+// 삭제된 질환은 비용 예측에서 빠져야 하므로 삭제 후 예측을 다시 계산합니다.
 appRoutes.delete(
   "/conditions/:conditionId",
   asyncHandler(async (req, res) => {
@@ -1412,6 +1558,8 @@ appRoutes.delete(
   }),
 );
 
+// 복약 목록 조회 API입니다.
+// active=true 쿼리를 주면 현재 복용 중인 약만 보여주고, 민감 기록 필터는 역할에 따라 항상 적용합니다.
 appRoutes.get(
   "/dogs/:dogId/medications",
   asyncHandler(async (req, res) => {
@@ -1440,6 +1588,8 @@ appRoutes.get(
   }),
 );
 
+// 복약 생성 API입니다.
+// 처방 정보는 건강 요약과 비용 예측의 근거가 되므로 작성자와 민감 여부를 함께 저장합니다.
 appRoutes.post(
   "/dogs/:dogId/medications",
   asyncHandler(async (req, res) => {
@@ -1485,6 +1635,8 @@ appRoutes.post(
   }),
 );
 
+// 복약 수정 API입니다.
+// 복용 종료, 용량 변경, 민감 여부 변경 모두 가족 활동 피드에서 추적할 수 있게 감사 로그를 남깁니다.
 appRoutes.patch(
   "/medications/:medicationId",
   asyncHandler(async (req, res) => {
@@ -1535,6 +1687,8 @@ appRoutes.patch(
   }),
 );
 
+// 복약 삭제 API입니다.
+// 비용 예측과 건강 요약에서 해당 복약 정보가 빠지도록 삭제 후 예측을 다시 계산합니다.
 appRoutes.delete(
   "/medications/:medicationId",
   asyncHandler(async (req, res) => {
@@ -1556,6 +1710,8 @@ appRoutes.delete(
   }),
 );
 
+// 기본 돌봄 일정을 다시 생성하는 API입니다.
+// 온보딩 이후에도 사용자가 기준일을 바꿔 예방접종, 구충, 검진 같은 기본 일정을 보강할 수 있게 합니다.
 appRoutes.post(
   "/dogs/:dogId/care-schedules/generate",
   asyncHandler(async (req, res) => {
@@ -1572,6 +1728,8 @@ appRoutes.post(
   }),
 );
 
+// 돌봄 일정 목록 조회 API입니다.
+// 상태와 날짜 범위로 필터링하고 담당자/작성자 메타데이터를 함께 붙여 가족 협업 화면에 맞춥니다.
 appRoutes.get(
   "/dogs/:dogId/care-schedules",
   asyncHandler(async (req, res) => {
@@ -1609,6 +1767,8 @@ appRoutes.get(
   }),
 );
 
+// 수동 돌봄 일정 생성 API입니다.
+// 사용자가 직접 만든 일정도 담당자와 감사 로그를 남겨 가족 피드에서 누가 무엇을 추가했는지 보이게 합니다.
 appRoutes.post(
   "/dogs/:dogId/care-schedules",
   asyncHandler(async (req, res) => {
@@ -1664,6 +1824,8 @@ appRoutes.post(
   }),
 );
 
+// 돌봄 일정 단건 조회 API입니다.
+// 상세 편집 화면이 열릴 때 현재 담당자와 협업 메타데이터를 함께 가져옵니다.
 appRoutes.get(
   "/care-schedules/:scheduleId",
   asyncHandler(async (req, res) => {
@@ -1682,6 +1844,8 @@ appRoutes.get(
   }),
 );
 
+// 돌봄 일정 수정 API입니다.
+// 반복 주기, 알림, 담당자를 바꿀 수 있으므로 기존 일정 ID를 유지한 채 협업 로그를 남깁니다.
 appRoutes.patch(
   "/care-schedules/:scheduleId",
   asyncHandler(async (req, res) => {
@@ -1741,6 +1905,8 @@ appRoutes.patch(
   }),
 );
 
+// 돌봄 일정 완료 API입니다.
+// 반복 일정이면 현재 일정을 완료 처리한 뒤 다음 예정 일정을 자동으로 생성합니다.
 appRoutes.post(
   "/care-schedules/:scheduleId/complete",
   asyncHandler(async (req, res) => {
@@ -1749,6 +1915,8 @@ appRoutes.post(
     const existing = await requireScheduleWriteAccess(ownerId, scheduleId);
     const { role } = await dogAccessContext(ownerId, existing.dogId);
     if (existing.status !== "pending") {
+      // 이미 완료되었거나 건너뛴 일정은 다시 완료 처리하지 않습니다.
+      // 클라이언트가 중복 탭해도 현재 상태를 그대로 반환해 멱등적으로 동작하게 합니다.
       const users = await loadDogUserDirectory(existing.dogId, [
         existing.createdBy,
         existing.assignedTo,
@@ -1757,6 +1925,8 @@ appRoutes.post(
       return;
     }
     const completedAt = optionalDate(req.body.completedAt) ?? new Date();
+    // 현재 일정을 완료 처리한 뒤 반복 주기가 있으면 다음 회차를 별도 row로 생성합니다.
+    // 기존 row의 날짜를 바꾸지 않아 과거 완료 기록과 다음 예정 일을 분리해 추적할 수 있습니다.
     const schedule = await prisma.careSchedule.update({
       where: { id: scheduleId },
       data: { status: "completed", completedAt },
@@ -1781,6 +1951,8 @@ appRoutes.post(
   }),
 );
 
+// 돌봄 일정 건너뛰기 API입니다.
+// 완료와 마찬가지로 반복 주기가 있으면 다음 일정을 만들되, 현재 일정은 skipped 상태로 남깁니다.
 appRoutes.post(
   "/care-schedules/:scheduleId/skip",
   asyncHandler(async (req, res) => {
@@ -1789,6 +1961,8 @@ appRoutes.post(
     const existing = await requireScheduleWriteAccess(ownerId, scheduleId);
     const { role } = await dogAccessContext(ownerId, existing.dogId);
     if (existing.status !== "pending") {
+      // 이미 처리된 일정은 건너뛰기 요청도 상태를 바꾸지 않습니다.
+      // 완료/건너뛰기 버튼의 중복 호출이 기록을 여러 번 만들지 않게 하는 방어 코드입니다.
       const users = await loadDogUserDirectory(existing.dogId, [
         existing.createdBy,
         existing.assignedTo,
@@ -1796,6 +1970,8 @@ appRoutes.post(
       ok(res, careScheduleResponse(existing, ownerId, role, users));
       return;
     }
+    // 건너뛴 일정도 반복 주기가 있으면 다음 회차를 생성합니다.
+    // 사용자가 이번 회차만 건너뛰고 장기 케어 루틴은 유지할 수 있게 하기 위한 처리입니다.
     const schedule = await prisma.careSchedule.update({
       where: { id: scheduleId },
       data: { status: "skipped" },
@@ -1818,6 +1994,8 @@ appRoutes.post(
   }),
 );
 
+// 반려견 타임라인 API입니다.
+// 건강 로그, 병원 방문, 비용 기록을 날짜순으로 합쳐 보여주며 민감 기록 필터를 각 기록 종류에 동일하게 적용합니다.
 appRoutes.get(
   "/dogs/:dogId/timeline",
   asyncHandler(async (req, res) => {
@@ -1829,6 +2007,8 @@ appRoutes.get(
     const from = optionalDate(req.query.from);
     const to = optionalDate(req.query.to);
     const take = skip + pageSize;
+    // 각 기록 테이블이 서로 다른 날짜 컬럼을 쓰므로 공통 from/to 값을 테이블별 필터에 재사용합니다.
+    // 빈 필터 객체는 Prisma가 조건 없음으로 해석해 전체 기간 조회와 같은 의미가 됩니다.
     const dateFilter = {
       ...(from ? { gte: from } : {}),
       ...(to ? { lte: to } : {}),
@@ -1838,6 +2018,8 @@ appRoutes.get(
     const visitWhere = { dogId, ...recordVisibility, visitDate: dateFilter };
     const expenseWhere = { dogId, ...recordVisibility, expenseDate: dateFilter };
 
+    // 세 종류의 기록을 각각 조회한 뒤 애플리케이션 레벨에서 하나의 타임라인으로 합칩니다.
+    // DB union을 쓰지 않는 대신 테이블별 권한 필터와 include 요구사항을 명확하게 유지합니다.
     const [logs, visits, expenses, healthTotal, visitTotal, expenseTotal] =
       await Promise.all([
         type === "all" || type === "health_log"
@@ -1872,12 +2054,16 @@ appRoutes.get(
           ? prisma.expense.count({ where: expenseWhere })
           : 0,
       ]);
+    // 타임라인 카드의 작성자/민감 기록 라벨을 붙이기 위해 등장한 createdBy만 모아 사용자 디렉터리를 만듭니다.
+    // 같은 사용자가 여러 기록을 작성해도 디렉터리 조회는 한 번으로 충분합니다.
     const users = await loadDogUserDirectory(dogId, [
       ...logs.map((log) => log.createdBy),
       ...visits.map((visit) => visit.createdBy),
       ...expenses.map((expense) => expense.createdBy),
     ]);
 
+    // 서로 다른 테이블 row를 같은 타임라인 카드 스키마로 변환합니다.
+    // itemType을 함께 내려 모바일이 기록 종류별 아이콘과 상세 진입을 구분할 수 있게 합니다.
     const items = [
       ...logs.map((log) => ({
         itemType: "health_log",
@@ -1939,6 +2125,8 @@ appRoutes.get(
   }),
 );
 
+// 가족 활동 피드 API입니다.
+// 감사 로그를 최신순으로 읽고, 민감 기록과 관련된 이벤트는 현재 역할에 맞춰 한 번 더 걸러서 내려줍니다.
 appRoutes.get(
   "/dogs/:dogId/activity",
   asyncHandler(async (req, res) => {
@@ -1966,6 +2154,8 @@ appRoutes.get(
   }),
 );
 
+// 건강 로그 목록 조회 API입니다.
+// 페이지네이션과 타입 필터를 적용하고, viewer에게 보이면 안 되는 민감 로그는 쿼리 단계에서 제외합니다.
 appRoutes.get(
   "/dogs/:dogId/health-logs",
   asyncHandler(async (req, res) => {
@@ -2000,6 +2190,8 @@ appRoutes.get(
   }),
 );
 
+// 건강 로그 생성 API입니다.
+// 체중, 컨디션, 메모 같은 짧은 기록을 저장하고 가족 활동 피드에 생성 이벤트를 남깁니다.
 appRoutes.post(
   "/dogs/:dogId/health-logs",
   asyncHandler(async (req, res) => {
@@ -2039,6 +2231,8 @@ appRoutes.post(
   }),
 );
 
+// 건강 로그 단건 조회 API입니다.
+// 직접 URL 접근도 권한 검사를 거쳐 민감 기록이 우회 노출되지 않도록 합니다.
 appRoutes.get(
   "/health-logs/:logId",
   asyncHandler(async (req, res) => {
@@ -2053,6 +2247,8 @@ appRoutes.get(
   }),
 );
 
+// 건강 로그 수정 API입니다.
+// 로그 내용과 민감 여부가 바뀌면 기록 응답과 감사 로그 모두 최신 상태를 반영합니다.
 appRoutes.patch(
   "/health-logs/:logId",
   asyncHandler(async (req, res) => {
@@ -2096,6 +2292,8 @@ appRoutes.patch(
   }),
 );
 
+// 건강 로그 삭제 API입니다.
+// 삭제 사실도 활동 피드에 남겨 가족 구성원이 기록 변경 이력을 추적할 수 있게 합니다.
 appRoutes.delete(
   "/health-logs/:logId",
   asyncHandler(async (req, res) => {
@@ -2116,6 +2314,8 @@ appRoutes.delete(
   }),
 );
 
+// 병원 방문 기록 목록 조회 API입니다.
+// 첨부 파일 수와 작성자 메타데이터까지 함께 내려 방문 기록 카드가 별도 호출 없이 표시되게 합니다.
 appRoutes.get(
   "/dogs/:dogId/medical-visits",
   asyncHandler(async (req, res) => {
@@ -2148,6 +2348,8 @@ appRoutes.get(
   }),
 );
 
+// 병원 방문 기록 생성 API입니다.
+// 방문 정보는 비용 예측과 방문 리포트의 핵심 데이터라서 저장 뒤 예측 재계산과 감사 로그를 함께 수행합니다.
 appRoutes.post(
   "/dogs/:dogId/medical-visits",
   asyncHandler(async (req, res) => {
@@ -2240,6 +2442,8 @@ appRoutes.post(
   }),
 );
 
+// 병원 방문 기록 단건 조회 API입니다.
+// 첨부 파일과 협업 메타데이터를 함께 내려 상세 화면이 추가 요청 없이 표시되게 합니다.
 appRoutes.get(
   "/medical-visits/:visitId",
   asyncHandler(async (req, res) => {
@@ -2257,6 +2461,8 @@ appRoutes.get(
   }),
 );
 
+// 병원 방문 첨부 파일 목록 API입니다.
+// 방문 기록 접근 권한을 먼저 확인해 민감 방문에 연결된 파일 목록도 보호합니다.
 appRoutes.get(
   "/medical-visits/:visitId/attachments",
   asyncHandler(async (req, res) => {
@@ -2271,6 +2477,8 @@ appRoutes.get(
   }),
 );
 
+// 병원 방문 첨부 파일 업로드 API입니다.
+// multer가 파일을 저장한 뒤 데이터베이스에는 상대 경로와 원본 파일 정보를 기록합니다.
 appRoutes.post(
   "/medical-visits/:visitId/attachments",
   attachmentUpload.single("file"),
@@ -2299,6 +2507,8 @@ appRoutes.post(
   }),
 );
 
+// 첨부 파일 다운로드 API입니다.
+// 파일 시스템 경로를 서버 내부 업로드 루트로 제한해 저장소 밖 파일을 내려주지 않도록 합니다.
 appRoutes.get(
   "/attachments/:attachmentId/download",
   asyncHandler(async (req, res) => {
@@ -2316,6 +2526,8 @@ appRoutes.get(
   }),
 );
 
+// 첨부 파일 삭제 API입니다.
+// 데이터베이스 row를 지운 뒤 실제 업로드 파일도 삭제해 사용자 삭제 동작과 저장소 상태를 맞춥니다.
 appRoutes.delete(
   "/attachments/:attachmentId",
   asyncHandler(async (req, res) => {
@@ -2330,6 +2542,8 @@ appRoutes.delete(
   }),
 );
 
+// 병원 방문 기록 수정 API입니다.
+// 진단, 처방, 후속 방문일, 민감 여부 변경을 반영하고 활동 피드에 수정 이력을 남깁니다.
 appRoutes.patch(
   "/medical-visits/:visitId",
   asyncHandler(async (req, res) => {
@@ -2389,6 +2603,8 @@ appRoutes.patch(
   }),
 );
 
+// 병원 방문 기록 삭제 API입니다.
+// 연결된 비용 기록은 유지하되 방문 연결만 끊고, 첨부 파일은 함께 삭제해 참조가 남지 않게 합니다.
 appRoutes.delete(
   "/medical-visits/:visitId",
   asyncHandler(async (req, res) => {
@@ -2422,6 +2638,8 @@ appRoutes.delete(
   }),
 );
 
+// 비용 기록 목록 조회 API입니다.
+// 카테고리와 날짜 범위를 기준으로 필터링하고, 민감 비용은 역할에 맞게 제외합니다.
 appRoutes.get(
   "/dogs/:dogId/expenses",
   asyncHandler(async (req, res) => {
@@ -2465,6 +2683,8 @@ appRoutes.get(
   }),
 );
 
+// 비용 기록 생성 API입니다.
+// 새 지출은 비용 예측의 핵심 입력이므로 저장 직후 예측을 다시 계산하고 가족 활동에 남깁니다.
 appRoutes.post(
   "/dogs/:dogId/expenses",
   asyncHandler(async (req, res) => {
@@ -2508,6 +2728,8 @@ appRoutes.post(
   }),
 );
 
+// 월별 비용 요약 API입니다.
+// 모바일 리포트 화면이 특정 월의 총액과 카테고리별 금액을 빠르게 보여줄 수 있게 집계합니다.
 appRoutes.get(
   "/dogs/:dogId/expenses/summary",
   asyncHandler(async (req, res) => {
@@ -2546,6 +2768,8 @@ appRoutes.get(
   }),
 );
 
+// 비용 기록 단건 조회 API입니다.
+// 직접 접근 시에도 민감 기록 규칙을 적용해 목록에서 숨겨진 비용이 상세 URL로 노출되지 않게 합니다.
 appRoutes.get(
   "/expenses/:expenseId",
   asyncHandler(async (req, res) => {
@@ -2562,6 +2786,8 @@ appRoutes.get(
   }),
 );
 
+// 비용 기록 수정 API입니다.
+// 금액이나 카테고리가 바뀌면 예측 결과가 달라지므로 수정 후 비용 예측을 다시 계산합니다.
 appRoutes.patch(
   "/expenses/:expenseId",
   asyncHandler(async (req, res) => {
@@ -2607,6 +2833,8 @@ appRoutes.patch(
   }),
 );
 
+// 비용 기록 삭제 API입니다.
+// 예측 입력에서 빠진 변경을 반영하고 삭제 이벤트를 활동 피드에 남깁니다.
 appRoutes.delete(
   "/expenses/:expenseId",
   asyncHandler(async (req, res) => {
@@ -2628,6 +2856,8 @@ appRoutes.delete(
   }),
 );
 
+// 최신 비용 예측 조회 API입니다.
+// 기본, 주의, 고위험 시나리오를 같은 응답 구조로 내려 모바일이 비교 카드로 표시할 수 있게 합니다.
 appRoutes.get(
   "/dogs/:dogId/cost-forecasts/latest",
   asyncHandler(async (req, res) => {
@@ -2644,6 +2874,8 @@ appRoutes.get(
   }),
 );
 
+// 비용 예측 재계산 API입니다.
+// 사용자가 기록을 정리한 뒤 수동으로 최신 예측을 다시 만들 수 있게 하는 쓰기 작업입니다.
 appRoutes.post(
   "/dogs/:dogId/cost-forecasts/recalculate",
   asyncHandler(async (req, res) => {
@@ -2655,6 +2887,8 @@ appRoutes.post(
   }),
 );
 
+// 비용 예측 이력 조회 API입니다.
+// 과거에 계산된 예측을 시간순으로 확인해 비용 전망이 어떻게 변했는지 볼 수 있게 합니다.
 appRoutes.get(
   "/dogs/:dogId/cost-forecasts/history",
   asyncHandler(async (req, res) => {
@@ -2675,6 +2909,8 @@ appRoutes.get(
   }),
 );
 
+// 방문 리포트 생성 API입니다.
+// 현재까지의 건강/복약/방문 기록을 모아 다음 진료 준비용 요약 리포트를 새로 만듭니다.
 appRoutes.post(
   "/dogs/:dogId/visit-reports",
   asyncHandler(async (req, res) => {
@@ -2686,6 +2922,8 @@ appRoutes.post(
   }),
 );
 
+// 최신 방문 리포트 조회 API입니다.
+// 대시보드와 리포트 탭에서 가장 최근 생성된 리포트를 빠르게 가져오는 읽기 경로입니다.
 appRoutes.get(
   "/dogs/:dogId/visit-reports/latest",
   asyncHandler(async (req, res) => {
@@ -2703,6 +2941,8 @@ appRoutes.get(
   }),
 );
 
+// 방문 리포트 목록 조회 API입니다.
+// 같은 반려견에 대해 생성된 리포트 이력을 페이지 단위로 내려 과거 진료 준비 내용을 다시 확인하게 합니다.
 appRoutes.get(
   "/dogs/:dogId/visit-reports",
   asyncHandler(async (req, res) => {
@@ -2723,6 +2963,8 @@ appRoutes.get(
   }),
 );
 
+// 방문 리포트 단건 조회 API입니다.
+// 리포트 ID를 직접 열어도 해당 반려견 접근 권한을 확인한 뒤 상세 내용을 내려줍니다.
 appRoutes.get(
   "/visit-reports/:reportId",
   asyncHandler(async (req, res) => {

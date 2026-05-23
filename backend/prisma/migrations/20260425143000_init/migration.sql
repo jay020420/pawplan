@@ -1,7 +1,12 @@
-﻿-- CreateSchema
+﻿-- 이 마이그레이션은 PawPlan 데이터베이스의 최초 테이블 구조를 생성합니다.
+-- 사용자, 반려견, 건강 기록 등 MVP가 의존하는 기본 관계가 여기서 시작됩니다.
+-- 이미 적용된 마이그레이션은 수정하지 않고 새 변경은 다음 마이그레이션으로 누적하는 것이 안전합니다.
+
+-- CreateSchema
 CREATE SCHEMA IF NOT EXISTS "public";
 
 -- CreateTable
+-- 보호자 계정과 로그인 세션의 기준이 되는 사용자 테이블입니다.
 CREATE TABLE "users" (
     "id" BIGSERIAL NOT NULL,
     "email" VARCHAR(255) NOT NULL,
@@ -17,6 +22,7 @@ CREATE TABLE "users" (
 );
 
 -- CreateTable
+-- 반려견 프로필과 비용/건강 계산의 기본 속성을 저장합니다.
 CREATE TABLE "dogs" (
     "id" BIGSERIAL NOT NULL,
     "primary_owner_id" BIGINT NOT NULL,
@@ -38,6 +44,7 @@ CREATE TABLE "dogs" (
 );
 
 -- CreateTable
+-- 장기 질환과 알레르기처럼 지속적으로 관리할 건강 상태를 저장합니다.
 CREATE TABLE "dog_conditions" (
     "id" BIGSERIAL NOT NULL,
     "dog_id" BIGINT NOT NULL,
@@ -54,6 +61,7 @@ CREATE TABLE "dog_conditions" (
 );
 
 -- CreateTable
+-- 복약 이름, 용량, 빈도, 활성 여부를 저장해 건강 요약과 리포트에 사용합니다.
 CREATE TABLE "dog_medications" (
     "id" BIGSERIAL NOT NULL,
     "dog_id" BIGINT NOT NULL,
@@ -72,6 +80,7 @@ CREATE TABLE "dog_medications" (
 );
 
 -- CreateTable
+-- 예방접종, 구충, 검진, 복약 같은 돌봄 일정을 저장합니다.
 CREATE TABLE "care_schedules" (
     "id" BIGSERIAL NOT NULL,
     "dog_id" BIGINT NOT NULL,
@@ -94,6 +103,7 @@ CREATE TABLE "care_schedules" (
 );
 
 -- CreateTable
+-- 체중, 증상, 식욕 같은 일상 건강 관찰 기록을 저장합니다.
 CREATE TABLE "health_logs" (
     "id" BIGSERIAL NOT NULL,
     "dog_id" BIGINT NOT NULL,
@@ -112,6 +122,7 @@ CREATE TABLE "health_logs" (
 );
 
 -- CreateTable
+-- 병원 방문의 진단, 치료, 처방, 후속 방문 정보를 저장합니다.
 CREATE TABLE "medical_visits" (
     "id" BIGSERIAL NOT NULL,
     "dog_id" BIGINT NOT NULL,
@@ -133,6 +144,7 @@ CREATE TABLE "medical_visits" (
 );
 
 -- CreateTable
+-- 사료, 미용, 병원비 등 비용 예측에 들어갈 지출 기록을 저장합니다.
 CREATE TABLE "expenses" (
     "id" BIGSERIAL NOT NULL,
     "dog_id" BIGINT NOT NULL,
@@ -151,6 +163,7 @@ CREATE TABLE "expenses" (
 );
 
 -- CreateTable
+-- 특정 시점에 계산된 비용 예측 결과를 시나리오별로 저장합니다.
 CREATE TABLE "cost_forecasts" (
     "id" BIGSERIAL NOT NULL,
     "dog_id" BIGINT NOT NULL,
@@ -171,6 +184,7 @@ CREATE TABLE "cost_forecasts" (
 );
 
 -- CreateTable
+-- 병원 방문 전에 볼 수 있는 자동 생성 리포트의 구조화 데이터와 본문을 저장합니다.
 CREATE TABLE "visit_reports" (
     "id" BIGSERIAL NOT NULL,
     "dog_id" BIGINT NOT NULL,
@@ -189,6 +203,7 @@ CREATE TABLE "visit_reports" (
 CREATE UNIQUE INDEX "users_email_key" ON "users"("email");
 
 -- CreateIndex
+-- 반려견 목록과 비용/건강 기록 조회에서 자주 쓰는 소유자, 날짜, 타입 기준 인덱스입니다.
 CREATE INDEX "idx_dogs_primary_owner_id" ON "dogs"("primary_owner_id");
 
 -- CreateIndex
@@ -264,9 +279,11 @@ CREATE INDEX "idx_visit_reports_dog_id" ON "visit_reports"("dog_id");
 CREATE INDEX "idx_visit_reports_generated_at" ON "visit_reports"("generated_at" DESC);
 
 -- AddForeignKey
+-- 사용자가 사라져도 반려견 주 소유 관계가 깨지지 않도록 기본 owner는 제한 삭제로 둡니다.
 ALTER TABLE "dogs" ADD CONSTRAINT "dogs_primary_owner_id_fkey" FOREIGN KEY ("primary_owner_id") REFERENCES "users"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+-- 반려견이 삭제되면 연결된 질환, 복약, 일정, 로그, 방문, 비용, 예측, 리포트가 함께 정리됩니다.
 ALTER TABLE "dog_conditions" ADD CONSTRAINT "dog_conditions_dog_id_fkey" FOREIGN KEY ("dog_id") REFERENCES "dogs"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey

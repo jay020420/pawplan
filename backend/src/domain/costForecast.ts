@@ -1,3 +1,7 @@
+// 이 파일은 PawPlan의 반려견 양육 비용 예측 엔진입니다.
+// 품종, 나이, 체중, 건강 상태, 방문 기록을 조합해 월별 또는 연간 예상 비용과 근거를 계산합니다.
+// 숫자 모델과 사용자에게 보여줄 설명이 같이 만들어지므로 조건 변경 시 결과 검증 스크립트를 반드시 확인해야 합니다.
+
 import type { Prisma, PrismaClient } from "@prisma/client";
 import {
   resolveBreedProfile,
@@ -340,23 +344,33 @@ const weightHealthReference = {
   url: "https://www.akc.org/expert-advice/health/general-health/how-long-do-dogs-live/",
 };
 
+// 금액은 화면에서 읽기 쉬운 천 원 단위로 반올림합니다.
+// 음수 비용은 의미가 없으므로 계산 중 음수가 생겨도 0 밑으로 내려가지 않게 합니다.
 function roundMoney(value: number) {
   return Math.max(0, Math.round(value / 1000) * 1000);
 }
 
+// 모델 보정값이 과도하게 커지거나 작아지는 것을 막는 공통 제한 함수입니다.
+// 실제 지출 기록을 반영하더라도 예측이 한 번에 비현실적인 범위로 튀지 않게 합니다.
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
+// 생일이 없을 때는 성견 기본값으로 계산해 예측이 아예 실패하지 않게 합니다.
+// 정확한 생일을 입력하면 성장기, 성견, 노령견 비용 구간이 더 정밀해집니다.
 function ageYears(birthDate: Date | null, now: Date) {
   if (!birthDate) return 3;
   return Math.max(0, (now.getTime() - birthDate.getTime()) / (365.25 * dayMs));
 }
 
+// 외부 품종 프로필에 저장된 범위값을 모델의 기준 단일값으로 바꿉니다.
+// 기대수명처럼 최소/최대가 있는 항목에서 중앙 성격의 값을 얻기 위한 단순 평균입니다.
 function averageRange([min, max]: readonly [number, number]) {
   return (min + max) / 2;
 }
 
+// 나이를 비용 모델용 생애 단계로 분류합니다.
+// 단계별로 예방 관리 비용과 위험 배수가 달라집니다.
 function ageStage(age: number) {
   if (age < 1) return "puppy";
   if (age >= 10) return "senior_plus";
@@ -364,6 +378,7 @@ function ageStage(age: number) {
   return "adult";
 }
 
+// 생애 단계 코드를 사용자 설명에 들어갈 한국어 라벨로 바꿉니다.
 function ageStageLabel(age: number) {
   return (
     {
@@ -375,6 +390,8 @@ function ageStageLabel(age: number) {
   )[ageStage(age)];
 }
 
+// 성장기와 노령기에 더 많이 드는 계획 진료비를 월 비용으로 환산합니다.
+// 성견 기본 구간은 별도 추가 비용 없이 품종/기록 기반 비용만 반영합니다.
 function agePlannedCareCost(age: number) {
   switch (ageStage(age)) {
     case "puppy":
@@ -388,6 +405,8 @@ function agePlannedCareCost(age: number) {
   }
 }
 
+// 나이에 따라 예상치 못한 진료비 준비금을 조정합니다.
+// 고령견일수록 갑작스러운 진료 리스크가 커지는 구조를 반영합니다.
 function ageRiskMultiplier(age: number) {
   switch (ageStage(age)) {
     case "puppy":
@@ -401,6 +420,8 @@ function ageRiskMultiplier(age: number) {
   }
 }
 
+// 체중이 커질수록 사료와 소모품 비용이 늘어나는 기본 배수입니다.
+// 실제 지출 기록이 충분해지면 아래 혼합 로직에서 이 모델값의 비중이 낮아집니다.
 function recurringSizeMultiplier(weightKg: number) {
   if (weightKg <= 4) return 0.9;
   if (weightKg <= 8) return 1.0;
@@ -409,10 +430,14 @@ function recurringSizeMultiplier(weightKg: number) {
   return 1.32;
 }
 
+// 날짜를 월 단위 집계 키로 변환합니다.
+// UTC 기준 연월을 사용해 로컬 타임존 차이로 같은 지출이 다른 월에 들어가는 문제를 줄입니다.
 function monthKey(date: Date) {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
+// 두 날짜 사이에 포함되는 월 수를 계산합니다.
+// 실제 지출 기간을 월평균으로 나눌 때 최소 1개월은 보장해 0으로 나누는 상황을 막습니다.
 function monthSpan(from: Date, to: Date) {
   return Math.max(
     1,
@@ -422,6 +447,8 @@ function monthSpan(from: Date, to: Date) {
   );
 }
 
+// 숫자 배열의 중앙값을 계산합니다.
+// 지출 편차가 큰 사용자의 경우 평균만 쓰면 이상치에 끌리므로 안정적인 기준값으로 함께 사용합니다.
 function median(values: readonly number[]) {
   if (values.length === 0) return 0;
   const sorted = [...values].sort((left, right) => left - right);
@@ -430,6 +457,8 @@ function median(values: readonly number[]) {
   return ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 }
 
+// 숫자 배열의 표준편차를 계산합니다.
+// 최근 지출 변동성이 높을수록 실제 기록 반영 비중을 조심스럽게 조정하는 데 사용합니다.
 function stdDev(values: readonly number[]) {
   if (values.length <= 1) return 0;
   const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
@@ -439,6 +468,8 @@ function stdDev(values: readonly number[]) {
   return Math.sqrt(variance);
 }
 
+// 지출 카테고리 코드에 대한 모델 분류 정보를 가져옵니다.
+// 알 수 없는 카테고리는 일반 진료성 이벤트 비용으로 처리해 예측에서 누락되지 않게 합니다.
 function categoryMeta(category: string): ExpenseCategoryMeta {
   return (
     expenseCategoryCatalog[category] ?? {
@@ -451,18 +482,26 @@ function categoryMeta(category: string): ExpenseCategoryMeta {
   );
 }
 
+// 고정비 성격인지 판단합니다.
+// 사료, 소모품, 보험료처럼 반복되는 비용은 의료 이벤트와 다른 방식으로 평균을 냅니다.
 function isFixedMeta(meta: ExpenseCategoryMeta) {
   return meta.group === "fixed" || meta.group === "insurance";
 }
 
+// 의료비 성격인지 판단합니다.
+// 정기 관리와 일회성 진료를 함께 묶어 의료비 변동성과 리스크를 계산합니다.
 function isMedicalMeta(meta: ExpenseCategoryMeta) {
   return meta.group === "routine_medical" || meta.group === "event_medical";
 }
 
+// 카테고리별 지출 합계와 월평균을 계산합니다.
+// 화면의 비용 분해 목록과 모델 설명에서 어떤 항목이 예측을 키웠는지 보여줄 때 사용합니다.
 function buildCategoryBreakdown(
   classified: readonly ClassifiedExpense[],
   now: Date,
 ): CategoryBreakdown[] {
+  // 월평균을 계산하기 위해 지출 이력에서 가장 오래된 날짜를 먼저 찾습니다.
+  // 지출이 하나도 없으면 1개월로 처리해 이후 나눗셈이 안전하게 동작합니다.
   const oldest = classified.reduce<Date | null>(
     (currentOldest, expense) =>
       !currentOldest || expense.expenseDate < currentOldest
@@ -473,6 +512,8 @@ function buildCategoryBreakdown(
   const monthsTracked = oldest ? monthSpan(oldest, now) : 1;
   const byCategory = new Map<string, CategoryBreakdown>();
 
+  // 같은 카테고리의 지출을 합산하고 이상치 개수도 함께 세어 설명 데이터로 남깁니다.
+  // 실제 예측 계산뿐 아니라 화면의 "어떤 항목이 컸는지" 설명에도 같은 집계가 사용됩니다.
   for (const expense of classified) {
     const current =
       byCategory.get(expense.expenseCategory) ??
@@ -500,10 +541,14 @@ function buildCategoryBreakdown(
     .sort((left, right) => right.totalAmount - left.totalAmount);
 }
 
+// 특정 위험 축에 연결된 지출을 월평균으로 요약합니다.
+// 피부, 치과, 관절 같은 비용 축별로 과거 지출이 예측 리스크에 얼마나 기여했는지 계산합니다.
 function summarizeAxisExpenses(
   classified: readonly ClassifiedExpense[],
   now: Date,
 ): RiskAxisSummary[] {
+  // 피부, 치아, 관절 같은 위험 축별 월평균을 만들기 위해 추적 기간을 먼저 계산합니다.
+  // 카테고리 분해와 같은 기간 기준을 써서 두 설명 값이 서로 어긋나지 않게 합니다.
   const oldest = classified.reduce<Date | null>(
     (currentOldest, expense) =>
       !currentOldest || expense.expenseDate < currentOldest
@@ -514,6 +559,8 @@ function summarizeAxisExpenses(
   const monthsTracked = oldest ? monthSpan(oldest, now) : 1;
   const byAxis = new Map<CostAxis, RiskAxisSummary>();
 
+  // 의료 지출만 위험 축에 반영합니다.
+  // 일반 고정비는 건강 위험의 근거가 아니므로 축 요약에서 제외합니다.
   for (const expense of classified) {
     if (!expense.axis || !isMedicalMeta(expense.meta)) continue;
     const current =
@@ -528,8 +575,12 @@ function summarizeAxisExpenses(
       } satisfies RiskAxisSummary);
     const monthly = expense.amountNumber / monthsTracked;
     if (expense.meta.group === "routine_medical" && !expense.isOutlier) {
+      // 정기 검진과 예방 지출은 계획 가능한 비용으로 분류합니다.
+      // 과거 루틴 비용은 향후 월별 계획 관리비를 보정하는 데 더 가깝습니다.
       current.plannedMonthly += monthly;
     } else {
+      // 일회성 치료나 이상치는 예비비 성격으로 분류합니다.
+      // 갑작스러운 진료비 위험을 과소평가하지 않기 위한 분리입니다.
       current.reserveMonthly += monthly;
     }
     if (!current.sources.includes("expense_history")) {
@@ -549,11 +600,15 @@ function summarizeAxisExpenses(
     .sort((left, right) => right.totalMonthly - left.totalMonthly);
 }
 
+// 원본 지출 기록을 고정비, 반복 의료비, 이벤트 의료비, 이상치로 분류합니다.
+// 이 분류가 이후 예측 혼합, 리스크 준비금, 화면 설명의 공통 입력이 됩니다.
 function classifyExpenses(
   expenses: readonly ExpenseRow[],
   now: Date,
 ): ExpenseClassification {
   const positiveAmountsByCategory = new Map<string, number[]>();
+  // 카테고리별 이상치 판단을 위해 0보다 큰 금액만 모읍니다.
+  // 환불이나 0원 기록은 중앙값 기준을 왜곡할 수 있어 임계값 산정에서 제외합니다.
   for (const expense of expenses) {
     const amount = Number(expense.amount);
     if (amount <= 0) continue;
@@ -587,6 +642,8 @@ function classifyExpenses(
       meta.group !== "insurance";
     const isEventLike = meta.group === "event_medical" || isOutlier;
 
+    // 원본 지출 row에 모델용 메타데이터를 붙여 이후 단계가 같은 분류 결과를 재사용하게 합니다.
+    // 이상치와 event-like 여부를 여기서 확정해 통계, 예비비, 설명 카드가 동일한 기준을 따릅니다.
     return {
       ...expense,
       amountNumber,
@@ -640,6 +697,8 @@ function classifyExpenses(
   };
 }
 
+// 주어진 기간의 지출 통계를 계산합니다.
+// 최근 90일과 365일을 나눠 보면서 단기 변화와 장기 평균을 함께 반영합니다.
 function buildExpenseStats(
   expenses: readonly ExpenseRow[],
   now: Date,
@@ -648,6 +707,8 @@ function buildExpenseStats(
   const since = new Date(now.getTime() - lookbackDays * dayMs);
   const scoped = expenses.filter((expense) => expense.expenseDate >= since);
   if (scoped.length === 0) {
+    // 해당 기간 지출이 없으면 모든 통계를 0으로 반환합니다.
+    // 호출부는 이 값을 보고 실제 이력 반영 비중을 낮추거나 모델 기본값을 사용합니다.
     return {
       count: 0,
       monthsTracked: 0,
@@ -662,6 +723,8 @@ function buildExpenseStats(
   const totalsByMonth = new Map<string, number>();
   let oldest = scoped[0]!.expenseDate;
   let totalAmount = 0;
+  // 월별 합계를 만들면서 전체 합계와 가장 오래된 지출일을 동시에 계산합니다.
+  // 한 번의 순회로 평균, 중앙값, 변동성 계산에 필요한 재료를 모두 준비합니다.
   for (const expense of scoped) {
     const amount = Number(expense.amount);
     const key = monthKey(expense.expenseDate);
@@ -678,6 +741,8 @@ function buildExpenseStats(
   const averageMonthly = totalAmount / Math.max(1, monthsTracked);
   const positiveMonths = monthTotals.filter((value) => value > 0);
 
+  // activeMonths는 실제 지출이 있었던 달 수, monthsTracked는 관찰 기간의 달 수입니다.
+  // 둘을 분리하면 오래 관찰했지만 드문 지출과 짧지만 매달 지출한 패턴을 구분할 수 있습니다.
   return {
     count: scoped.length,
     monthsTracked,
@@ -690,6 +755,8 @@ function buildExpenseStats(
   };
 }
 
+// 최근 평균과 장기 평균을 가중 혼합합니다.
+// 최신 소비 패턴을 더 반영하되, 짧은 기간의 우연한 지출이 전체 예측을 지배하지 않게 합니다.
 function weightedRecentAverage(
   recentValue: number,
   baselineValue: number,
@@ -702,6 +769,8 @@ function weightedRecentAverage(
   return baselineValue;
 }
 
+// 과거 지출 기록을 모델값에 얼마나 강하게 섞을지 결정합니다.
+// 거래 수와 활성 월 수가 충분할수록 실제 기록 비중을 높입니다.
 function historyBlendWeight(args: {
   stats: ExpenseStats;
   transactionCount: number;
@@ -735,6 +804,8 @@ function historyBlendWeight(args: {
   );
 }
 
+// 의료비 중 반복 관리비와 갑작스러운 이벤트성 비용의 비중을 추정합니다.
+// 변동성이 높거나 최근 병원 방문이 많으면 이벤트성 준비금 비중을 더 크게 둡니다.
 function medicalRoutineShare(
   volatility: number,
   activeMonths: number,
@@ -752,6 +823,8 @@ function medicalRoutineShare(
   return clamp(share, 0.35, 0.75);
 }
 
+// 모델 기반 금액과 실제 지출 기반 금액을 안전한 범위 안에서 섞습니다.
+// 기록이 충분해도 min/max ratio 밖으로는 보정하지 않아 예측 안정성을 유지합니다.
 function blendModeledWithHistory(args: {
   modeled: number;
   actual: number;
@@ -765,6 +838,8 @@ function blendModeledWithHistory(args: {
   return roundMoney(modeled * (1 - weight) + clampedActual * weight);
 }
 
+// 예측 설명에 들어갈 출처 목록에서 같은 URL을 하나로 합칩니다.
+// 품종, 체중, 보험 참고자료가 여러 경로에서 추가되어도 사용자에게 중복 출처가 반복 표시되지 않게 합니다.
 function dedupeSources(
   sources: readonly { label: string; url: string }[],
 ) {
@@ -777,6 +852,8 @@ function dedupeSources(
   return [...unique.values()];
 }
 
+// 자유 입력 텍스트에서 비용 위험 축을 추정합니다.
+// 질환명, 약명, 지출 카테고리처럼 구조화가 약한 값도 예측 축에 연결하기 위한 보조 함수입니다.
 function axisForText(value: string | null | undefined): CostAxis {
   const text = (value ?? "").toLowerCase();
   if (
@@ -849,6 +926,8 @@ function axisForText(value: string | null | undefined): CostAxis {
   return "general";
 }
 
+// 질환 기록 한 건이 특정 위험 축에 어느 정도 영향을 주는지 점수화합니다.
+// chronic, monitoring 같은 상태는 비용 위험이 더 크다고 보고 가중치를 높입니다.
 function conditionRiskWeight(condition: {
   conditionType: string;
   severity?: string | null;
@@ -863,6 +942,8 @@ function conditionRiskWeight(condition: {
   return clamp(multiplier, 0.75, 1.6);
 }
 
+// 위험 축별 비용을 누적합니다.
+// 여러 근거가 같은 축에 모일 수 있으므로 planned와 reserve를 더하고 출처는 중복 없이 유지합니다.
 function addRiskEntry(
   entries: RiskVectorEntry[],
   entry: RiskVectorEntry,
@@ -874,6 +955,8 @@ function addRiskEntry(
   });
 }
 
+// 위험 축 Map을 화면과 예측 설명에 쓸 수 있는 정렬된 배열로 바꿉니다.
+// 총 월 비용이 큰 축부터 보여줘 사용자가 주요 리스크를 먼저 볼 수 있게 합니다.
 function summarizeRiskVector(
   entries: readonly RiskVectorEntry[],
 ): RiskAxisSummary[] {
@@ -908,6 +991,8 @@ function summarizeRiskVector(
     .sort((left, right) => right.totalMonthly - left.totalMonthly);
 }
 
+// 품종 리스크, 현재 질환, 복약, 과거 지출, 체중 상태를 합쳐 비용 위험 벡터를 만듭니다.
+// 단일 총액보다 어떤 건강 축이 비용을 만들었는지 설명하기 위한 구조입니다.
 function buildRiskVector(args: {
   breedRiskFactors: readonly {
     key: string;
@@ -926,6 +1011,8 @@ function buildRiskVector(args: {
 }) {
   const entries: RiskVectorEntry[] = [];
 
+  // 품종 프로필에서 알려진 위험 요인을 먼저 비용 축으로 변환합니다.
+  // 사용자의 기록이 아직 적어도 품종 기반 기본 위험은 예측에 반영되게 합니다.
   for (const factor of args.breedRiskFactors) {
     addRiskEntry(entries, {
       axis: axisForText(`${factor.key} ${factor.label}`),
@@ -936,6 +1023,8 @@ function buildRiskVector(args: {
     });
   }
 
+  // 현재 등록된 질환은 심각도에 따라 계획 관리비와 예비비를 모두 올립니다.
+  // 질환명과 유형을 함께 넣어 axisForText가 더 적절한 비용 축을 고르게 합니다.
   for (const condition of args.conditions) {
     const weight = conditionRiskWeight(condition);
     addRiskEntry(entries, {
@@ -949,6 +1038,8 @@ function buildRiskVector(args: {
     });
   }
 
+  // 활성 복약은 정기적인 관리 비용과 소규모 리스크를 추가합니다.
+  // 약 이름만 있어도 관련 축을 추정해 예측 설명에 반영할 수 있습니다.
   for (const medication of args.medications) {
     addRiskEntry(entries, {
       axis: axisForText(medication.medicationName),
@@ -959,6 +1050,8 @@ function buildRiskVector(args: {
     });
   }
 
+  // 실제 의료 지출 이력은 기존 위험 축을 보강합니다.
+  // 과거 지출을 100% 반복 비용으로 보지 않고 일부만 반영해 과잉 예측을 줄입니다.
   for (const axisExpense of args.axisExpenseMonthly) {
     addRiskEntry(entries, {
       axis: axisExpense.axis,
@@ -970,6 +1063,8 @@ function buildRiskVector(args: {
   }
 
   if (args.isOverweight) {
+    // 목표 체중 대비 과체중이면 별도 weight 축 위험을 추가합니다.
+    // 체중 관리는 여러 질환과 연결되지만 설명 가능성을 위해 독립 축으로 노출합니다.
     addRiskEntry(entries, {
       axis: "weight",
       label: "현재 체중 초과",
@@ -983,12 +1078,16 @@ function buildRiskVector(args: {
   return { entries, topAxes };
 }
 
+// 보험 상태 문자열이 실제 가입 상태로 볼 수 있는지 정규화합니다.
+// 클라이언트나 시드 데이터의 표현이 조금 달라도 보험료 모델이 같은 판단을 하게 합니다.
 function hasInsuranceStatus(status: string | null | undefined) {
   return ["enrolled", "covered", "active", "insured", "yes"].includes(
     (status ?? "").toLowerCase(),
   );
 }
 
+// 보험료와 보험으로 줄어드는 리스크 준비금을 계산합니다.
+// 실제 보험료 지출이 있으면 그 값을 우선하고, 없으면 가입 상태 기본값을 사용합니다.
 function buildInsuranceModel(args: {
   status: string | null | undefined;
   insuranceExpenses: readonly ExpenseRow[];
@@ -1000,6 +1099,8 @@ function buildInsuranceModel(args: {
   );
   const observedMonthlyPremium =
     annualObservedPremium > 0 ? roundMoney(annualObservedPremium / 12) : 0;
+  // 보험 상태 문자열뿐 아니라 실제 보험료 지출 기록도 가입 여부의 근거로 사용합니다.
+  // 사용자가 프로필 보험 상태를 비워도 보험료 카테고리 지출이 있으면 가입으로 추정합니다.
   const enrolled =
     hasInsuranceStatus(args.status) || observedMonthlyPremium > 0;
   const premiumSource =
@@ -1015,6 +1116,8 @@ function buildInsuranceModel(args: {
         ? 40000
         : 0;
   const estimatedCoverageRate = enrolled ? 0.45 : 0;
+  // 보험 가입 시 위험 예비비를 조금 낮추지만, 실제 보장 조건을 모르므로 보수적으로만 차감합니다.
+  // 보험료는 고정비로 더하고 보장 효과는 reserveOffset으로 따로 보여주기 위한 구조입니다.
   const reserveOffset =
     enrolled && args.riskReserveBeforeInsurance > 0
       ? -roundMoney(
@@ -1036,12 +1139,15 @@ function buildInsuranceModel(args: {
   };
 }
 
+// 비용 기여 요인을 월 영향액 기준으로 정렬합니다.
+// 화면에서는 큰 요인부터 보여줘 사용자가 예측 근거를 빠르게 이해하도록 합니다.
 function sortDrivers(drivers: readonly CostDriver[]) {
   return [...drivers]
     .filter((driver) => driver.monthlyImpact > 0)
     .sort((left, right) => right.monthlyImpact - left.monthlyImpact);
 }
 
+// 내부 섹션 코드를 사용자 설명에 들어갈 제목으로 변환합니다.
 function driverSectionLabel(section: DriverSection) {
   switch (section) {
     case "fixed":
@@ -1053,6 +1159,8 @@ function driverSectionLabel(section: DriverSection) {
   }
 }
 
+// 예측 결과에서 사용자에게 보여줄 인사이트를 만듭니다.
+// 주의, 행동 제안, 신뢰도 설명을 우선순위로 정렬해 숫자 뒤의 해석을 제공합니다.
 function buildForecastInsights(args: {
   drivers: readonly CostDriver[];
   confidenceLevel: ConfidenceLevel;
@@ -1074,6 +1182,8 @@ function buildForecastInsights(args: {
   const topDriver = args.drivers[0];
 
   if (topDriver) {
+    // 가장 큰 월 비용 요인은 항상 첫 인사이트로 보여줍니다.
+    // 사용자가 숫자를 봤을 때 바로 "왜 이 금액이 나왔는지" 이해하게 하기 위한 핵심 설명입니다.
     insights.push({
       kind: "attention",
       title: `가장 큰 비용 요인은 ${topDriver.label}입니다`,
@@ -1087,6 +1197,8 @@ function buildForecastInsights(args: {
     args.confidenceLevel === "low" ||
     (args.fixedHistoryWeight < 0.28 && args.medicalHistoryWeight < 0.22)
   ) {
+    // 기록이 부족하거나 신뢰도가 낮으면 예측 숫자보다 입력 품질 개선 안내를 우선합니다.
+    // 이 경우 정확한 절감 조언보다 어떤 데이터를 더 넣어야 하는지가 더 실용적입니다.
     insights.push({
       kind: "confidence",
       title: "지출 기록이 더 쌓이면 예측 정확도가 올라갑니다",
@@ -1097,6 +1209,8 @@ function buildForecastInsights(args: {
       priority: 2,
     });
   } else if (args.forecastBias.evaluationCount > 0) {
+    // 과거 예측과 실제 지출을 비교할 수 있으면 보정 사실을 사용자에게 설명합니다.
+    // 예측이 단순 고정 모델이 아니라 사용자 이력에 따라 조정된다는 점을 드러냅니다.
     insights.push({
       kind: "confidence",
       title: "이전 예측과 실제 지출 차이를 보정했습니다",
@@ -1106,6 +1220,8 @@ function buildForecastInsights(args: {
   }
 
   if (args.isOverweight) {
+    // 체중 초과는 사용자 행동으로 개선 가능한 위험이므로 별도 action 인사이트로 노출합니다.
+    // 단순 경고가 아니라 기록과 식단/활동 조정으로 이어지는 문구를 제공합니다.
     insights.push({
       kind: "action",
       title: "체중 관리 기록을 우선 확인하세요",
@@ -1113,6 +1229,8 @@ function buildForecastInsights(args: {
       priority: 3,
     });
   } else if (args.activeConditionCount > 0 || args.activeMedicationCount > 0) {
+    // 질환/복약이 있으면 현재 건강 상태가 예측에 직접 반영되었음을 알려줍니다.
+    // 비용 변화가 사용자의 건강 기록 입력과 연결된다는 피드백 역할도 합니다.
     insights.push({
       kind: "action",
       title: "질환과 복약 기록이 예측을 움직이고 있습니다",
@@ -1120,6 +1238,8 @@ function buildForecastInsights(args: {
       priority: 3,
     });
   } else if (args.recentVisitCount >= 2 || args.medicalVolatility >= 1) {
+    // 최근 방문이나 의료비 변동성이 크면 비용 흔들림 자체를 설명합니다.
+    // 사용자가 카테고리를 더 정확히 나누면 예비비가 과하게 잡히는 문제를 줄일 수 있습니다.
     insights.push({
       kind: "action",
       title: "병원비 변동성을 따로 봐야 합니다",
@@ -1179,6 +1299,8 @@ function buildForecastInsights(args: {
     .slice(0, 3);
 }
 
+// 과거 예측 중 서로 충분히 떨어진 시점의 샘플만 고릅니다.
+// 너무 가까운 예측을 여러 개 넣으면 같은 데이터 상태를 중복 평가하게 되므로 21일 간격을 둡니다.
 function pickSpacedForecasts(rows: readonly ForecastRow[]) {
   const selected: ForecastRow[] = [];
   for (const row of rows) {
@@ -1195,6 +1317,8 @@ function pickSpacedForecasts(rows: readonly ForecastRow[]) {
   return selected;
 }
 
+// 과거 예측과 이후 실제 지출을 비교해 예측 편향을 계산합니다.
+// 반복적으로 과소 또는 과대 예측했다면 현재 예측의 변수 비용을 부드럽게 보정합니다.
 function evaluateForecastBias(args: {
   forecasts: readonly ForecastRow[];
   expenses: readonly ExpenseRow[];
@@ -1299,6 +1423,8 @@ function evaluateForecastBias(args: {
   } satisfies BiasCalibration;
 }
 
+// 예측 신뢰도를 high, medium, low 중 하나로 정합니다.
+// 실제 지출 기록의 양, 과거 예측 검증 횟수, 품종 매칭 정확도를 함께 봅니다.
 function confidenceLevelFor(args: {
   fixedHistoryWeight: number;
   medicalHistoryWeight: number;
@@ -1328,6 +1454,8 @@ function confidenceLevelFor(args: {
   return "low" satisfies ConfidenceLevel;
 }
 
+// 신뢰도와 의료비 변동성에 따라 예상 범위 폭을 결정합니다.
+// 데이터가 적거나 변동성이 크면 최소/최대 범위를 조금 더 넓게 잡습니다.
 function rangeSpread(args: {
   confidenceLevel: ConfidenceLevel;
   medicalVolatility: number;
@@ -1345,11 +1473,15 @@ function rangeSpread(args: {
   return clamp(base + volatilityAdjustment - calibrationReduction, 0.08, 0.22);
 }
 
+// 특정 반려견의 비용 예측을 새로 계산하고 데이터베이스에 저장합니다.
+// 프로필, 건강 기록, 지출 이력, 품종 기준, 보험 상태를 모두 결합해 세 가지 시나리오를 만듭니다.
 export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
   const now = new Date();
   const recentSince = new Date(now.getTime() - 90 * dayMs);
   const annualSince = new Date(now.getTime() - 365 * dayMs);
 
+  // 한 번의 예측에 필요한 데이터는 먼저 병렬로 모읍니다.
+  // 같은 트랜잭션 안에서 읽으면 기록 생성 직후 재계산할 때도 방금 저장된 값이 반영됩니다.
   const [dog, conditions, medications, expenses, visits, priorForecasts] =
     await Promise.all([
       tx.dog.findUniqueOrThrow({ where: { id: dogId } }),
@@ -1381,6 +1513,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
       }),
     ]);
 
+  // 반려견 프로필에서 모델의 기본 축을 뽑습니다.
+  // 품종 매칭 정확도, 체급, 나이, 체중 상태는 외부 기준값과 실제 지출을 섞을 때 핵심 기준이 됩니다.
   const dogAge = ageYears(dog.birthDate, now);
   const weightKg = Number(dog.currentWeightKg ?? 5);
   const targetWeightKg = Number(dog.targetWeightKg ?? dog.currentWeightKg ?? 0);
@@ -1397,6 +1531,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
   ).length;
   const annualVisitCount = visits.length;
 
+  // 실제 지출 기록을 성격별로 나눠 고정비와 의료비의 기록 기반 평균을 계산합니다.
+  // 이상치는 반복 지출로 보지 않고 별도 준비금 후보로 분리합니다.
   const expenseClassification = classifyExpenses(expenses, now);
   const fixedExpenses = expenseClassification.coreFixedExpenses;
   const insuranceExpenses = expenseClassification.insuranceExpenses;
@@ -1430,6 +1566,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
   const medicalStats365 = buildExpenseStats(medicalExpenses, now, 365);
   const totalStats365 = buildExpenseStats(baselineExpenses, now, 365);
 
+  // 실제 지출 이력이 충분한 영역은 모델 기준값보다 사용자 기록의 비중을 높입니다.
+  // 90일 평균과 365일 평균을 함께 봐 최근 변화와 장기 패턴이 모두 반영되게 합니다.
   const insuranceModelForPremium = buildInsuranceModel({
     status: dog.insuranceStatus,
     insuranceExpenses,
@@ -1465,6 +1603,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     0.6,
   );
 
+  // 영역별 실제 지출이 충분할수록 모델 기본값보다 보호자 기록을 더 크게 신뢰합니다.
+  // 고정비와 의료비는 반복성/변동성이 다르므로 서로 다른 최대 가중치를 사용합니다.
   const fixedHistoryWeight = historyBlendWeight({
     stats: fixedStats365.count > 0 ? fixedStats365 : fixedStats90,
     transactionCount: fixedExpenses.length,
@@ -1478,6 +1618,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     maxWeight: 0.72,
   });
 
+  // 의료비는 반복 관리비와 갑작스러운 진료 준비금으로 나눕니다.
+  // 변동성과 병원 방문 빈도에 따라 어느 쪽을 더 크게 볼지 결정합니다.
   const medicalVolatility =
     medicalStats365.volatility || medicalStats90.volatility || 0;
   const routineShare = medicalRoutineShare(
@@ -1494,12 +1636,16 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     Math.max(0, historicalMedicalMonthly - historicalRoutineMedical),
   );
 
+  // 이전 예측과 실제 지출을 비교해 이 반려견에게 반복적으로 과소/과대 예측되는 방향을 찾습니다.
+  // 이 보정값은 모델 값 전체를 뒤집지 않고, 평가 가능한 과거 예측 수만큼만 완만하게 반영됩니다.
   const forecastBias = evaluateForecastBias({
     forecasts: priorForecasts,
     expenses,
     now,
   });
 
+  // 외부 기준값과 품종 프로필로 모델 기반 고정비를 계산합니다.
+  // 이후 실제 지출 이력과 혼합해 개인화된 고정비 예측으로 보정합니다.
   const sizeMultiplier = recurringSizeMultiplier(weightKg);
   const baseFoodCost =
     recurringCostReference.monthlyTotal * recurringCostReference.foodShare;
@@ -1523,6 +1669,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     modeledGroomingCost +
     insurancePremium;
 
+  // 고정비는 체급/견종 기반 모델 값과 실제 반복 지출을 혼합하되,
+  // 갑자기 너무 낮거나 높은 값으로 튀지 않도록 모델 대비 허용 범위를 제한합니다.
   const fixedCost = blendModeledWithHistory({
     modeled: modeledFixedCost,
     actual: historicalFixedMonthly,
@@ -1531,9 +1679,13 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     maxRatio: 1.4,
   });
 
+  // 계획 관리 비용은 나이, 품종 리스크, 현재 질환/복약, 체중 상태를 반영합니다.
+  // 정기 검진과 예방 관리는 갑작스러운 리스크 준비금과 분리해 설명합니다.
   const hasChronic = conditions.some(
     (condition) => condition.conditionType === "chronic",
   );
+  // 현재 활성 질환과 복약은 정기 검진, 처방 갱신, 모니터링 비용을 밀어 올리는 요인입니다.
+  // 만성 질환은 단발성 이슈보다 장기 관리가 필요하므로 별도 가산점을 둡니다.
   const conditionCareCost =
     conditions.length * 7000 +
     medications.length * 5000 +
@@ -1563,6 +1715,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
       obesityCareCost,
   );
 
+  // 반복 진료 기록이 적은 초기 사용자라도 최소한의 예방관리 비용이 남도록
+  // 모델 기본값과 실제 반복 의료비를 섞은 기준점을 만듭니다.
   const plannedHistoryAnchor = Math.max(
     basePlannedCareCost * 0.8,
     basePlannedCareCost * 0.45 + historicalRoutineMedical,
@@ -1575,6 +1729,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     maxRatio: 1.28,
   });
 
+  // 리스크 준비금은 품종/질환/방문 패턴에서 갑자기 커질 수 있는 진료비를 월 단위로 환산한 값입니다.
+  // 보험 가입 상태가 있으면 예상 보장 효과를 일부 반영해 준비금을 낮춥니다.
   const conditionReserveCost =
     conditions.length * 7000 +
     medications.length * 5000 +
@@ -1614,6 +1770,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     clamp(rawOutlierReserveMonthly, 0, modeledRiskAdjustedCost * 0.45),
   );
 
+  // 응급/돌발성 의료비는 과거 변동 지출과 최근 방문 압력을 함께 기준점으로 삼습니다.
+  // 보험 보정 후 모델 값보다 실제 의료비 패턴이 더 강하면 그쪽을 일정 비율 반영합니다.
   const riskHistoryAnchor = Math.max(
     modeledRiskAdjustedCost * 0.58,
     historicalReserveMedical + visitReserveCost + annualVisitPressure,
@@ -1626,6 +1784,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     maxRatio: 1.34,
   });
 
+  // 과거 예측이 계속 실제 지출보다 낮거나 높았다면 현재 변수 비용을 부드럽게 보정합니다.
+  // 보정 강도는 평가 가능한 과거 예측 수가 많을수록 커집니다.
   const variableHistoryBiasFactor =
     1 + (forecastBias.factor - 1) * forecastBias.strength;
   if (Math.abs(variableHistoryBiasFactor - 1) >= 0.02) {
@@ -1633,11 +1793,15 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     riskAdjustedCost = roundMoney(riskAdjustedCost * variableHistoryBiasFactor);
   }
 
+  // 전체 최근 지출 체감치와 너무 멀어지지 않도록 한 번 더 정렬합니다.
+  // 단, 모델 설명 가능성을 해치지 않도록 보정 폭은 좁게 제한합니다.
   const currentVariableMonthly = plannedCareCost + riskAdjustedCost;
   const targetVariableFromExperience = Math.max(
     currentVariableMonthly * 0.7,
     historicalTotalMonthly > 0 ? historicalTotalMonthly - fixedCost : 0,
   );
+  // 전체 월 지출 체감치와 계획/리스크 비용 합계가 크게 어긋나면
+  // 설명 가능한 범위 안에서 두 변수 비용을 함께 정렬합니다.
   const totalAnchorFactor =
     currentVariableMonthly > 0
       ? clamp(targetVariableFromExperience / currentVariableMonthly, 0.88, 1.12)
@@ -1666,6 +1830,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     biasEvaluationCount: forecastBias.evaluationCount,
   });
 
+  // 사용자가 볼 수 있는 근거 목록을 고정비, 계획 관리, 리스크 준비금으로 나눠 만듭니다.
+  // 각 driver는 최종 예측 숫자 뒤에 표시되는 설명 카드의 원본 데이터입니다.
   const fixedDrivers: CostDriver[] = [
     {
       section: "fixed",
@@ -1815,6 +1981,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     },
   ];
 
+  // 화면 설명과 디버깅 자료에서 같은 근거가 반복되지 않도록 출처를 먼저 정리합니다.
+  // driver 목록은 영향도가 큰 항목부터 노출해 사용자가 예측 원인을 빠르게 이해하게 합니다.
   const sources = dedupeSources([
     recurringCostReference.source,
     treatmentCostReference.source,
@@ -1847,6 +2015,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     insuranceModel,
   });
 
+  // 견종 매칭 방식은 예측 신뢰도에 직접 영향을 주므로 요약 첫 문장에 명시합니다.
+  // exact가 아니면 체급 fallback이나 믹스견 규칙이 쓰였다는 사실을 사용자가 알 수 있어야 합니다.
   const matchSummary =
     breed.matchType === "exact"
       ? `${dog.breed} 입력값을 ${breed.profile.displayName} 프로필에 직접 매칭했습니다.`
@@ -1885,6 +2055,8 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     );
   }
 
+  // assumptions는 예측 결과를 재현하거나 화면에서 세부 근거를 펼쳐 보여줄 때 쓰는 감사 로그 성격의 JSON입니다.
+  // 숫자 결과뿐 아니라 어떤 데이터가 얼마나 반영되었는지까지 남겨 이후 모델 변경을 비교할 수 있게 합니다.
   const assumptions = {
     engineVersion: "breed_profile_v3",
     calculatedAt: now.toISOString(),
@@ -2014,7 +2186,11 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
   const scenarioBasePlanned = plannedCareCost;
   const scenarioBaseRisk = riskAdjustedCost;
 
+  // basic/caution/high_risk는 같은 계산 기반에서 계획 관리비와 리스크 준비금만 단계적으로 키웁니다.
+  // 의료비 변동성이 크면 보수적 시나리오의 리스크 배수를 조금 더 높입니다.
   const volatilityStep = clamp(medicalVolatility, 0, 1.4);
+  // 같은 계산 결과에서 세 가지 시나리오를 만들어 화면이 보수적 범위를 비교할 수 있게 합니다.
+  // 고위험 시나리오는 의료비 변동성이 클수록 리스크 준비금 배수를 조금 더 높입니다.
   const scenarios = [
     {
       scenario: "basic",
@@ -2033,8 +2209,12 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     },
   ] as const;
 
+  // 계산 결과는 매번 새 row로 저장합니다.
+  // 이전 예측을 지우지 않아야 나중에 실제 지출과 비교해 예측 편향을 보정할 수 있습니다.
   await tx.costForecast.createMany({
     data: scenarios.map(({ scenario, plannedMultiplier, riskMultiplier }) => {
+      // 시나리오별 월 추정치는 고정비는 유지하고 계획/리스크 비용만 배수로 조정합니다.
+      // 이렇게 하면 화면에서 "왜 고위험 시나리오가 커졌는지"가 breakdown으로 그대로 설명됩니다.
       const scenarioPlannedCare = roundMoney(
         scenarioBasePlanned * plannedMultiplier,
       );
@@ -2097,12 +2277,16 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
   return scenarios.length;
 }
 
+// 가장 최근에 계산된 시나리오별 예측을 가져옵니다.
+// createMany가 세 가지 시나리오를 한 번에 만들기 때문에 최신 row를 scenario별로 하나씩만 남깁니다.
 export async function latestForecasts(tx: Tx, dogId: bigint) {
   const rows = await tx.costForecast.findMany({
     where: { dogId },
     orderBy: [{ generatedAt: "desc" }, { id: "desc" }],
   });
 
+  // 한 번 재계산할 때 세 시나리오가 함께 저장되므로, 최신순으로 훑으며 시나리오별 첫 row만 채택합니다.
+  // 오래된 basic/caution/high_risk가 서로 섞이지 않게 동일 정렬 기준에서 Map을 구성합니다.
   const latest = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     if (!latest.has(row.scenario)) latest.set(row.scenario, row);

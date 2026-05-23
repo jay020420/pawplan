@@ -1,3 +1,7 @@
+// 이 파일은 PawPlan 백엔드 데이터베이스 구조와 Prisma 모델을 정의합니다.
+// 사용자, 반려견, 기록, 가족 멤버십, 감사 로그의 관계가 API 권한과 직접 연결됩니다.
+// 필드를 추가하거나 관계를 바꿀 때는 마이그레이션과 모바일 API 응답 형식까지 함께 확인해야 합니다.
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,6 +11,8 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// 서비스에 로그인하는 보호자 계정입니다.
+/// 직접 소유한 반려견뿐 아니라 DogMembership을 통해 공유받은 반려견에도 접근할 수 있습니다.
 model User {
   id           BigInt    @id @default(autoincrement())
   email        String    @unique @db.VarChar(255)
@@ -30,6 +36,8 @@ model User {
   @@map("users")
 }
 
+/// PawPlan의 중심 엔티티인 반려견 프로필입니다.
+/// 나이, 체중, 품종, 보험 상태는 일정 생성과 비용 예측의 기준 데이터로 쓰입니다.
 model Dog {
   id              BigInt    @id @default(autoincrement())
   primaryOwnerId  BigInt    @map("primary_owner_id")
@@ -64,6 +72,8 @@ model Dog {
   @@map("dogs")
 }
 
+/// 반려견 단위 가족 공유 권한입니다.
+/// owner/editor/viewer 역할과 active/removed 상태를 저장해 API 권한 판단의 기준으로 사용합니다.
 model DogMembership {
   id        BigInt    @id @default(autoincrement())
   dogId     BigInt    @map("dog_id")
@@ -84,6 +94,8 @@ model DogMembership {
   @@map("dog_memberships")
 }
 
+/// 반려견의 장기 질환 또는 관리 상태입니다.
+/// 비용 예측의 리스크 축과 방문 리포트 질문 생성에 반영되며, 민감 기록으로 숨길 수 있습니다.
 model DogCondition {
   id            BigInt    @id @default(autoincrement())
   dogId         BigInt    @map("dog_id")
@@ -105,6 +117,8 @@ model DogCondition {
   @@map("dog_conditions")
 }
 
+/// 현재 또는 과거 복약 정보입니다.
+/// 복약 상태는 건강 요약, 비용 예측, 방문 리포트의 맥락 데이터로 사용됩니다.
 model DogMedication {
   id             BigInt    @id @default(autoincrement())
   dogId          BigInt    @map("dog_id")
@@ -128,6 +142,8 @@ model DogMedication {
   @@map("dog_medications")
 }
 
+/// 예방접종, 구충, 복약, 검진 등 돌봄 일정입니다.
+/// 반복 주기와 담당자를 저장해 가족 협업과 로컬 알림 예약의 기준으로 사용합니다.
 model CareSchedule {
   id              BigInt    @id @default(autoincrement())
   dogId           BigInt    @map("dog_id")
@@ -156,6 +172,8 @@ model CareSchedule {
   @@map("care_schedules")
 }
 
+/// 체중, 증상, 컨디션 같은 일상 건강 기록입니다.
+/// 타임라인과 방문 리포트, 비용 예측의 실제 관찰 데이터로 사용됩니다.
 model HealthLog {
   id           BigInt   @id @default(autoincrement())
   dogId        BigInt   @map("dog_id")
@@ -180,6 +198,8 @@ model HealthLog {
   @@map("health_logs")
 }
 
+/// 병원 방문 기록입니다.
+/// 진단, 치료, 처방, 후속 방문일과 첨부 파일을 묶어 이후 리포트 생성의 핵심 입력이 됩니다.
 model MedicalVisit {
   id               BigInt    @id @default(autoincrement())
   dogId            BigInt    @map("dog_id")
@@ -209,6 +229,8 @@ model MedicalVisit {
   @@map("medical_visits")
 }
 
+/// 병원 방문에 연결된 영수증, 처방전, 검사 결과 등 첨부 파일 메타데이터입니다.
+/// 실제 파일은 업로드 디렉터리에 저장하고, 이 테이블에는 접근 제어와 다운로드에 필요한 경로만 저장합니다.
 model MedicalVisitAttachment {
   id               BigInt   @id @default(autoincrement())
   medicalVisitId   BigInt   @map("medical_visit_id")
@@ -228,6 +250,8 @@ model MedicalVisitAttachment {
   @@map("medical_visit_attachments")
 }
 
+/// 반려견 양육 비용 기록입니다.
+/// 병원 방문과 연결될 수 있으며, 카테고리와 금액은 비용 예측 모델의 개인화 입력으로 쓰입니다.
 model Expense {
   id              BigInt   @id @default(autoincrement())
   dogId           BigInt   @map("dog_id")
@@ -254,6 +278,8 @@ model Expense {
   @@map("expenses")
 }
 
+/// 특정 시점에 계산된 비용 예측 결과입니다.
+/// basic/caution/high_risk 시나리오를 누적 저장해 과거 예측 검증과 최신 예측 조회에 사용합니다.
 model CostForecast {
   id               BigInt   @id @default(autoincrement())
   dogId            BigInt   @map("dog_id")
@@ -278,6 +304,8 @@ model CostForecast {
   @@map("cost_forecasts")
 }
 
+/// 병원 방문 전에 보호자가 참고할 수 있도록 생성한 요약 리포트입니다.
+/// summaryJson은 구조화된 카드 데이터를, renderedText는 사람이 바로 읽을 수 있는 본문을 보관합니다.
 model VisitReport {
   id           BigInt   @id @default(autoincrement())
   dogId        BigInt   @map("dog_id")
@@ -297,6 +325,8 @@ model VisitReport {
   @@map("visit_reports")
 }
 
+/// 가족 협업 활동 피드에 표시할 기록 변경 이벤트입니다.
+/// 기록 생성, 수정, 삭제, 일정 완료, 멤버 변경을 같은 구조로 남겨 사용자별 활동 이력을 보여줍니다.
 model RecordAuditEvent {
   id         BigInt   @id @default(autoincrement())
   dogId      BigInt   @map("dog_id")

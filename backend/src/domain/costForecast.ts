@@ -7,6 +7,7 @@ import {
   resolveBreedProfile,
   sizeClassLabel,
 } from "./costBreedProfiles.js";
+import { buildClinicFeeModel } from "./clinicFeeReference.js";
 
 type Tx = Prisma.TransactionClient | PrismaClient;
 
@@ -1647,16 +1648,29 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
   // 외부 기준값과 품종 프로필로 모델 기반 고정비를 계산합니다.
   // 이후 실제 지출 이력과 혼합해 개인화된 고정비 예측으로 보정합니다.
   const sizeMultiplier = recurringSizeMultiplier(weightKg);
+  const clinicFeeModel = buildClinicFeeModel(weightKg);
   const baseFoodCost =
     recurringCostReference.monthlyTotal * recurringCostReference.foodShare;
   const baseSuppliesCost =
     recurringCostReference.monthlyTotal * recurringCostReference.suppliesShare;
-  const basePlannedCareCost =
+  const recurringPlannedCareCost =
     recurringCostReference.monthlyTotal -
-    baseFoodCost -
+    baseFoodCost - 
     baseSuppliesCost -
     recurringCostReference.monthlyTotal *
       recurringCostReference.groomingShare;
+  const basePlannedCareCost = clinicFeeModel.available
+    ? roundMoney(
+        recurringPlannedCareCost * 0.65 +
+          clinicFeeModel.plannedCareMonthlyAnchor * 0.35,
+      )
+    : roundMoney(recurringPlannedCareCost);
+  const treatmentMonthlyReserve = clinicFeeModel.available
+    ? roundMoney(
+        treatmentCostReference.monthlyReserve * 0.75 +
+          clinicFeeModel.riskReserveMonthlyAnchor * 0.25,
+      )
+    : treatmentCostReference.monthlyReserve;
 
   const modeledFoodCost = baseFoodCost * sizeMultiplier;
   const modeledSuppliesCost =
@@ -1746,7 +1760,7 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
         ? 6000
         : 0;
   const riskReserveBeforeInsurance = roundMoney(
-    treatmentCostReference.monthlyReserve * ageRiskMultiplier(dogAge) +
+    treatmentMonthlyReserve * ageRiskMultiplier(dogAge) +
       breed.profile.riskFactors.reduce(
         (sum, factor) => sum + factor.reserveMonthly,
         0,
@@ -1875,8 +1889,20 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
       label: "기본 예방관리 기준치",
       monthlyImpact: roundMoney(basePlannedCareCost),
       reason:
-        "국내 평균 월 양육비에서 사료·용품·미용을 제외한 나머지를 기본 예방관리 예산으로 사용했습니다.",
+        clinicFeeModel.available
+          ? "국내 평균 월 양육비의 예방관리 몫에 공개 동물병원 진료비 중앙값을 섞어 기본 예방관리 예산을 보정했습니다."
+          : "국내 평균 월 양육비에서 사료·용품·미용을 제외한 나머지를 기본 예방관리 예산으로 사용했습니다.",
     },
+    ...(clinicFeeModel.available
+      ? [
+          {
+            section: "planned_care" as const,
+            label: "공개 진료비 예방관리 앵커",
+            monthlyImpact: roundMoney(clinicFeeModel.plannedCareMonthlyAnchor),
+            reason: `체중 ${clinicFeeModel.weightBracketKg}kg 공개 항목의 진찰·백신·예방약·혈액검사 중앙값을 연간화해 월 기준으로 환산했습니다.`,
+          },
+        ]
+      : []),
     {
       section: "planned_care",
       label: `${ageStageLabel(dogAge)} 추가 검진`,
@@ -1930,11 +1956,24 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
       section: "risk_reserve",
       label: "기본 돌발진료 예비비",
       monthlyImpact: roundMoney(
-        treatmentCostReference.monthlyReserve * ageRiskMultiplier(dogAge),
+        treatmentMonthlyReserve * ageRiskMultiplier(dogAge),
       ),
       reason:
-        "국내 2년 평균 치료비를 월 예비비로 환산하고, 연령대별 위험도를 곱했습니다.",
+        clinicFeeModel.available
+          ? "국내 2년 평균 치료비에 공개 동물병원 검사·입원비 기준을 섞고, 연령대별 위험도를 곱했습니다."
+          : "국내 2년 평균 치료비를 월 예비비로 환산하고, 연령대별 위험도를 곱했습니다.",
     },
+    ...(clinicFeeModel.available
+      ? [
+          {
+            section: "risk_reserve" as const,
+            label: "공개 진료비 검사·입원 앵커",
+            monthlyImpact: roundMoney(clinicFeeModel.riskReserveMonthlyAnchor),
+            reason:
+              "입원, 엑스선, 초음파, CT, MRI 공개 중앙값을 조합해 돌발 진료 준비금 기준을 보정했습니다.",
+          },
+        ]
+      : []),
     ...breed.profile.riskFactors.map((factor) => ({
       section: "risk_reserve" as const,
       label: `${factor.label} 리스크`,
@@ -1990,6 +2029,7 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     internationalLifeTableReference,
     internationalInsuranceReference,
     weightHealthReference,
+    ...(clinicFeeModel.available ? [clinicFeeModel.source] : []),
     ...breed.profile.sources,
   ]);
   const sortedDrivers = sortDrivers([
@@ -2039,6 +2079,11 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
       `질병 리스크 벡터에서는 ${topRiskAxis.label} 축이 월 ${topRiskAxis.totalMonthly.toLocaleString("ko-KR")}원 규모로 가장 크게 잡혔습니다.`,
     );
   }
+  if (clinicFeeModel.available) {
+    summary.push(
+      `공개 동물병원 진료비 스냅샷 기준 체중 ${clinicFeeModel.weightBracketKg}kg 항목을 사용해 반복 예방관리 앵커 월 ${clinicFeeModel.plannedCareMonthlyAnchor.toLocaleString("ko-KR")}원, 돌발 진료 앵커 월 ${clinicFeeModel.riskReserveMonthlyAnchor.toLocaleString("ko-KR")}원을 반영했습니다.`,
+    );
+  }
   if (expenseClassification.outlierExpenses.length > 0) {
     summary.push(
       `고액 또는 일회성 지출 ${expenseClassification.outlierExpenses.length}건은 반복 월지출을 부풀리지 않도록 이상치로 분리했습니다.`,
@@ -2058,7 +2103,7 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
   // assumptions는 예측 결과를 재현하거나 화면에서 세부 근거를 펼쳐 보여줄 때 쓰는 감사 로그 성격의 JSON입니다.
   // 숫자 결과뿐 아니라 어떤 데이터가 얼마나 반영되었는지까지 남겨 이후 모델 변경을 비교할 수 있게 합니다.
   const assumptions = {
-    engineVersion: "breed_profile_v3",
+    engineVersion: "breed_profile_clinic_fee_v1",
     calculatedAt: now.toISOString(),
     ageYears: Number(dogAge.toFixed(1)),
     ageStage: ageStageLabel(dogAge),
@@ -2130,6 +2175,17 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
       activeMonths: totalStats365.activeMonths,
       trackedMonths: totalStats365.monthsTracked,
     },
+    clinicFeeModel: {
+      available: clinicFeeModel.available,
+      source: clinicFeeModel.source,
+      weightBracketKg: clinicFeeModel.weightBracketKg,
+      weightAnimalTypeCode: clinicFeeModel.weightAnimalTypeCode,
+      plannedCareMonthlyAnchor: clinicFeeModel.plannedCareMonthlyAnchor,
+      riskReserveMonthlyAnchor: clinicFeeModel.riskReserveMonthlyAnchor,
+      components: clinicFeeModel.components,
+      selectedPrices: clinicFeeModel.selectedPrices.slice(0, 20),
+      missingItemKeys: clinicFeeModel.missingItemKeys,
+    },
     riskVector: {
       topAxes: riskVector.topAxes,
       entries: riskVector.entries.slice(0, 12),
@@ -2159,8 +2215,13 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
     },
     methodology: {
       recurringMonthlyReference: recurringCostReference.monthlyTotal,
+      recurringPlannedCareReference: roundMoney(recurringPlannedCareCost),
+      clinicAdjustedPlannedCareReference: roundMoney(basePlannedCareCost),
       treatmentMonthlyReserveReference: roundMoney(
-        treatmentCostReference.monthlyReserve,
+        treatmentMonthlyReserve,
+      ),
+      clinicRiskReserveReference: roundMoney(
+        clinicFeeModel.riskReserveMonthlyAnchor,
       ),
       remainingLifetimeYears: Number(remainingLifetimeYears.toFixed(1)),
       matchSummary,
@@ -2248,12 +2309,19 @@ export async function recalculateCostForecasts(tx: Tx, dogId: bigint) {
           fixedHistoryWeight: Number(fixedHistoryWeight.toFixed(2)),
           plannedCareCost: scenarioPlannedCare,
           plannedCareBase: roundMoney(basePlannedCareCost),
+          plannedCareRecurringReference: roundMoney(recurringPlannedCareCost),
+          clinicFeePlannedAnchor: roundMoney(
+            clinicFeeModel.plannedCareMonthlyAnchor,
+          ),
           plannedCareConditionCost: roundMoney(conditionCareCost),
           plannedCareObesityCost: roundMoney(obesityCareCost),
           historicalRoutineMedical,
           riskAdjustedCost: scenarioRiskReserve,
           riskReserveBase: roundMoney(
-            treatmentCostReference.monthlyReserve * ageRiskMultiplier(dogAge),
+            treatmentMonthlyReserve * ageRiskMultiplier(dogAge),
+          ),
+          clinicFeeRiskReserveAnchor: roundMoney(
+            clinicFeeModel.riskReserveMonthlyAnchor,
           ),
           riskReserveBeforeInsurance,
           riskConditionCost: roundMoney(conditionReserveCost),

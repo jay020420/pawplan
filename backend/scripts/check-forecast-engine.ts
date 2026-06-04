@@ -118,8 +118,8 @@ function assertForecastShape(result: Awaited<ReturnType<typeof runForecast>>) {
   assert.ok(insights.length >= 2, "insights should include actionable items");
   assert.equal(
     result.basic.assumptions.engineVersion,
-    "breed_profile_v3",
-    "engine version should reflect the advanced forecast model",
+    "breed_profile_clinic_fee_v1",
+    "engine version should reflect the public clinic fee model",
   );
   assert.ok(
     Array.isArray(result.basic.assumptions.riskVector.topAxes),
@@ -140,6 +140,25 @@ function assertForecastShape(result: Awaited<ReturnType<typeof runForecast>>) {
   assert.ok(
     result.basic.assumptions.validation,
     "forecast validation metadata should be present",
+  );
+  assert.ok(
+    result.basic.assumptions.clinicFeeModel?.available,
+    "public clinic fee model should be attached",
+  );
+  assert.ok(
+    result.basic.assumptions.clinicFeeModel.plannedCareMonthlyAnchor > 0,
+    "public clinic fee planned-care anchor should be positive",
+  );
+  assert.ok(
+    result.basic.assumptions.clinicFeeModel.riskReserveMonthlyAnchor > 0,
+    "public clinic fee risk anchor should be positive",
+  );
+  assert.ok(
+    result.basic.assumptions.explanation.sources.some(
+      (source: Record<string, unknown>) =>
+        String(source.url).includes("animalclinicfee.or.kr"),
+    ),
+    "public clinic fee source should be exposed",
   );
   assert.ok(
     insights.some(

@@ -1,7 +1,7 @@
 # PawPlan 비용 계산 엔진 문서
 
 작성일: 2026-05-17
-기준 버전: `breed_profile_v3`
+기준 버전: `breed_profile_clinic_fee_v1`
 
 ## 1. 목적
 
@@ -18,6 +18,8 @@ PawPlan 비용 계산 엔진은 반려견의 월 예상 비용을 `설명 가능
 
 - 엔진 본체: [backend/src/domain/costForecast.ts](</H:/programming/jonsulpu/backend/src/domain/costForecast.ts>)
 - 견종 프로필: [backend/src/domain/costBreedProfiles.ts](</H:/programming/jonsulpu/backend/src/domain/costBreedProfiles.ts>)
+- 공개 진료비 참조: [backend/src/domain/clinicFeeReference.ts](</H:/programming/jonsulpu/backend/src/domain/clinicFeeReference.ts>)
+- 공개 진료비 스냅샷: [backend/data/animal-clinic-fees.json](</H:/programming/jonsulpu/backend/data/animal-clinic-fees.json>)
 - API 응답 변환: [backend/src/routes/appRoutes.ts](</H:/programming/jonsulpu/backend/src/routes/appRoutes.ts>)
 - 앱 표시 화면: [mobile/lib/main.dart](</H:/programming/jonsulpu/mobile/lib/main.dart>)
 
@@ -40,6 +42,8 @@ monthlyEstimate = fixedCost + plannedCareCost + riskAdjustedCost
 1. 견종/연령/체중 기준의 기본 모델값 계산
 2. 최근 실제 지출 패턴으로 사용자 개인화 보정
 3. 과거 예측 대비 실제 지출 오차로 추가 보정
+
+공개 동물병원 진료비 스냅샷이 있으면 1단계 기본 모델값 중 반복 예방관리비와 돌발진료 예비비를 국내 공개 가격 중앙값으로 한 번 더 보정한다. 사용자 실제 지출 기록이 충분해지면 기존 개인화 보정이 더 큰 비중을 갖는다.
 
 ## 4. 입력 데이터
 
@@ -71,6 +75,15 @@ monthlyEstimate = fixedCost + plannedCareCost + riskAdjustedCost
 
 - 이전 `basic` 시나리오 예측
 - 예측 이후 30~60일 실제 지출
+
+### 4.5 공개 동물병원 진료비 스냅샷
+
+`backend/data/animal-clinic-fees.json`은 동물병원 진료비 공개 페이지의 항목별 전국, 시도, 시군구 가격을 저장한 스냅샷이다. 엔진은 원본 row를 직접 합산하지 않고 [clinicFeeReference.ts](</H:/programming/jonsulpu/backend/src/domain/clinicFeeReference.ts>)에서 아래 기준값으로 요약해 사용한다.
+
+- 현재 체중에 맞는 5kg, 10kg, 20kg 공개 항목 선택
+- 초진/재진, 백신, 예방약, 혈액검사 기준 반복 예방관리 앵커
+- 입원, 엑스선, 초음파, CT, MRI 기준 돌발 진료 앵커
+- 전국 중앙값이 없으면 시도 중앙값, 그래도 없으면 시군구 중앙값 사용
 
 ## 5. 지출 카테고리 해석
 
@@ -182,12 +195,17 @@ modeledFixedCost
 기본 예방관리비는 아래 요소를 합쳐 만든다.
 
 - 국내 평균 양육비에서 식비/용품비/미용비를 제외한 기준치
+- 공개 진료비의 반복 예방관리 앵커
 - 연령 구간 추가비
 - 견종별 반복 관리 리스크
 - 현재 질환/복약 관리비
 - 체중 관리 여유분
 
 ```text
+basePlannedCareCost
+= recurringPlannedCareCost * 0.65
++ clinicFeeModel.plannedCareMonthlyAnchor * 0.35
+
 modeledPlannedCareCost
 = basePlannedCareCost
 + agePlannedCareCost
@@ -201,6 +219,7 @@ modeledPlannedCareCost
 기본 돌발진료 예비비는 아래 요소를 합쳐 만든다.
 
 - 국내 2년 평균 치료비를 월 단위로 환산한 기본치
+- 공개 진료비의 검사/입원 기반 돌발 진료 앵커
 - 연령 리스크 배수
 - 견종별 예비비 리스크
 - 현재 질환 지속 리스크
@@ -210,6 +229,10 @@ modeledPlannedCareCost
 - 보험 가입 할인
 
 ```text
+treatmentMonthlyReserve
+= kbTreatmentMonthlyReserve * 0.75
++ clinicFeeModel.riskReserveMonthlyAnchor * 0.25
+
 modeledRiskAdjustedCost
 = treatmentMonthlyReserve * ageRiskMultiplier
 + breedRiskFactor.reserveMonthly 합계
@@ -527,8 +550,9 @@ variableHistoryBiasFactor
 
 - KB 2025 반려동물 보고서
 - KB 2025 반려동물 보고서 6화
+- 동물병원 진료비용 현황 조사 공개
 
-국내 자료는 `원화 기준 기본금액`을 잡는 데 사용한다.
+국내 자료는 `원화 기준 기본금액`을 잡는 데 사용한다. KB 자료는 월 양육비와 2년 치료비 기준값을 제공하고, 동물병원 공개 진료비 스냅샷은 실제 진료 항목의 중앙값으로 예방관리와 돌발진료 기준을 보정한다.
 
 ### 14.2 해외 임상/품종 근거
 

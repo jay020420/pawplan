@@ -2262,7 +2262,10 @@ class _ReportsTab extends StatelessWidget {
                 // explanation은 서버가 남긴 계산 근거 JSON을 사람이 읽을 수 있는 카드로 변환합니다.
                 // 사용자가 예측 금액만 보지 않고 어떤 입력이 영향을 줬는지 확인하는 영역입니다.
                 _SectionCard(
-                  child: _ForecastExplanationCard(explanation: explanation),
+                  child: _ForecastExplanationCard(
+                    explanation: explanation,
+                    forecast: basic,
+                  ),
                 ),
               ],
             ]),
@@ -4700,21 +4703,24 @@ class _ReportCompactSection extends StatelessWidget {
 class _ForecastExplanationCard extends StatelessWidget {
   // 예측 설명 JSON을 받아 계산 근거, 품종 프로필, 비용 요인을 보여주는 카드를 만듭니다.
   // 서버 설명 구조가 일부 비어 있어도 null 안전 변환 함수로 화면이 유지되게 합니다.
-  const _ForecastExplanationCard({required this.explanation});
+  const _ForecastExplanationCard({
+    required this.explanation,
+    required this.forecast,
+  });
 
   final JsonMap explanation;
+  final JsonMap? forecast;
 
   @override
-  // 비용 예측의 근거와 원천 자료를 사용자가 읽을 수 있는 섹션으로 렌더링합니다.
-  // 품종 매칭, 요약 문장, 비용 드라이버, 출처를 순서대로 보여주어 신뢰도를 보강합니다.
+  // 비용 예측의 근거를 사용자가 이해하기 쉬운 말로 렌더링합니다.
+  // 서버의 상세 assumptions는 유지하되 앱 화면에는 핵심 이유만 노출합니다.
   Widget build(BuildContext context) {
-    final summary = _stringList(explanation['summary']);
     final breedProfile = _jsonMapOrNull(explanation['breedProfile']);
-    final notes = breedProfile == null
-        ? const <String>[]
-        : _stringList(breedProfile['notes']);
     final drivers = _jsonMapList(explanation['drivers']);
-    final sources = _jsonMapList(explanation['sources']);
+    final plainSummary = _plainForecastSummary(
+      forecast: forecast,
+      breedProfile: breedProfile,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4724,9 +4730,9 @@ class _ForecastExplanationCard extends StatelessWidget {
           style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
-        Text(
-          explanation['title'] as String? ?? '비용 추정 설명',
-          style: const TextStyle(fontSize: 15, color: _textMuted, height: 1.5),
+        const Text(
+          '입력한 프로필과 기록을 기준으로 매달 준비하면 좋을 비용을 나눠 계산했어요.',
+          style: TextStyle(fontSize: 15, color: _textMuted, height: 1.5),
         ),
         if (breedProfile != null) ...[
           const SizedBox(height: 14),
@@ -4739,42 +4745,21 @@ class _ForecastExplanationCard extends StatelessWidget {
                     '${breedProfile['displayName'] as String? ?? '견종'} · ${breedProfile['sizeLabel'] as String? ?? ''}',
               ),
               _InfoPill(
-                label:
-                    '기대수명 ${_lifespanLabel(breedProfile['expectedLifespanYears'])}',
-              ),
-              if (_asNum(breedProfile['obesityRatePct']) != null)
-                _InfoPill(
-                  label:
-                      '국내 비만율 ${_asNum(breedProfile['obesityRatePct'])!.toStringAsFixed(1)}%',
-                ),
-              _InfoPill(
                 label: _forecastMatchTypeLabel(
                   breedProfile['matchType'] as String?,
                 ),
               ),
             ],
           ),
-          if (notes.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            ...notes.map(
-              (item) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text(
-                  '• $item',
-                  style: const TextStyle(color: _textMuted, height: 1.5),
-                ),
-              ),
-            ),
-          ],
         ],
-        if (summary.isNotEmpty) ...[
+        if (plainSummary.isNotEmpty) ...[
           const SizedBox(height: 16),
           const Text(
             '추정 근거',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 10),
-          ...summary.map(
+          ...plainSummary.map(
             (item) => Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
@@ -4787,29 +4772,13 @@ class _ForecastExplanationCard extends StatelessWidget {
         if (drivers.isNotEmpty) ...[
           const SizedBox(height: 16),
           const Text(
-            '주요 비용 요인',
+            '비용을 키운 항목',
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 10),
-          ...drivers.map((driver) => _ForecastDriverTile(driver: driver)),
-        ],
-        if (sources.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          const Text(
-            '기준 자료',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: sources
-                .map(
-                  (source) =>
-                      _InfoPill(label: source['label'] as String? ?? '자료'),
-                )
-                .toList(),
-          ),
+          ...drivers
+              .take(5)
+              .map((driver) => _ForecastDriverTile(driver: driver)),
         ],
       ],
     );
@@ -4843,7 +4812,9 @@ class _ForecastDriverTile extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  driver['label'] as String? ?? '비용 요인',
+                  _plainForecastDriverLabel(
+                    driver['label'] as String? ?? '비용 요인',
+                  ),
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
@@ -4861,7 +4832,7 @@ class _ForecastDriverTile extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            driver['reason'] as String? ?? '',
+            _plainForecastDriverReason(driver),
             style: const TextStyle(color: _textMuted, height: 1.45),
           ),
         ],
@@ -5296,32 +5267,12 @@ List<JsonMap> _jsonMapList(Object? value) {
   return value.map(_jsonMapOrNull).whereType<JsonMap>().toList(growable: false);
 }
 
-// API 응답의 문자열 배열을 화면에서 바로 쓸 수 있는 List<String>으로 정규화합니다.
-// 타입이 맞지 않는 항목은 제외해 동적 JSON 처리에서 생기는 런타임 오류를 줄입니다.
-List<String> _stringList(Object? value) {
-  if (value is! List) return const [];
-  return value.whereType<String>().toList(growable: false);
-}
-
 // API 응답이나 입력 문자열을 숫자로 변환합니다.
 // 비용, 체중, 예측값처럼 num으로 다루는 값을 한 곳에서 파싱합니다.
 num? _asNum(Object? value) {
   if (value is num) return value;
   if (value is String) return num.tryParse(value);
   return null;
-}
-
-// 기대수명 범위 배열을 사용자가 읽을 수 있는 문자열로 바꿉니다.
-// 품종 프로필 데이터가 부족하면 대시로 표시해 레이아웃이 깨지지 않게 합니다.
-String _lifespanLabel(Object? value) {
-  if (value is List && value.length >= 2) {
-    final min = _asNum(value[0]);
-    final max = _asNum(value[1]);
-    if (min != null && max != null) {
-      return '${min.toInt()}~${max.toInt()}세';
-    }
-  }
-  return '-';
 }
 
 // 비용 예측에서 품종 매칭이 어떻게 되었는지 설명하는 라벨입니다.
@@ -5333,6 +5284,142 @@ String _forecastMatchTypeLabel(String? value) {
     'size_fallback' => '체중 기반 대체',
     _ => '기본 프로필',
   };
+}
+
+// 서버가 내려주는 상세 계산 로그를 보호자용 짧은 문장으로 바꿉니다.
+// 앱 화면에서는 계산식보다 어떤 기록이 영향을 줬는지가 먼저 보여야 합니다.
+List<String> _plainForecastSummary({
+  required JsonMap? forecast,
+  required JsonMap? breedProfile,
+}) {
+  final assumptions = forecast?['assumptions'] as JsonMap?;
+  final breakdown = forecast?['breakdown'] as JsonMap?;
+  final historyModel = assumptions?['historyModel'] as JsonMap?;
+  final clinicFeeModel = assumptions?['clinicFeeModel'] as JsonMap?;
+  final confidenceLevel = forecast?['confidenceLevel'] as String?;
+  final breedName = breedProfile?['displayName'] as String? ?? '입력한 견종/체중';
+  final sizeLabel = breedProfile?['sizeLabel'] as String?;
+  final breedLabel = sizeLabel == null || sizeLabel.isEmpty
+      ? breedName
+      : '$breedName · $sizeLabel';
+  final ageStage = assumptions?['ageStage'] as String?;
+  final fixedHistoryWeight =
+      ((_asNum(historyModel?['fixedHistoryWeight']) ?? 0) * 100).round();
+  final medicalHistoryWeight =
+      ((_asNum(historyModel?['medicalHistoryWeight']) ?? 0) * 100).round();
+  final lines = <String>['$breedLabel 기준으로 사료, 미용, 기본 병원비를 먼저 잡았어요.'];
+
+  if (ageStage != null && ageStage.isNotEmpty) {
+    lines.add(_plainAgeStageLine(ageStage));
+  }
+
+  final plannedCare = _asNum(breakdown?['plannedCareCost']);
+  final riskReserve = _asNum(breakdown?['riskAdjustedCost']);
+  if (plannedCare != null && riskReserve != null) {
+    lines.add(
+      '예방접종, 검진처럼 계획 가능한 병원비는 ${_won(plannedCare)}, 갑작스러운 진료 대비금은 ${_won(riskReserve)}으로 나눴어요.',
+    );
+  }
+
+  if (fixedHistoryWeight > 0 || medicalHistoryWeight > 0) {
+    lines.add(
+      '최근 입력한 지출 기록은 생활비에 약 $fixedHistoryWeight%, 병원비에 약 $medicalHistoryWeight% 반영했어요.',
+    );
+  } else {
+    lines.add('아직 지출 기록이 적어서 견종, 체중, 평균적인 병원비 기준을 더 많이 사용했어요.');
+  }
+
+  if (clinicFeeModel?['available'] == true) {
+    final weightBracket = clinicFeeModel?['weightBracketKg'];
+    final weightText = weightBracket == null ? '' : ' 체중 $weightBracket kg에 맞춰';
+    lines.add('병원비가 너무 낮게 잡히지 않도록$weightText 기본 진료비를 보정했어요.');
+  }
+
+  lines.add(_plainConfidenceLine(confidenceLevel));
+  return lines;
+}
+
+String _plainAgeStageLine(String value) {
+  return switch (value) {
+    '성장기' => '성장기라 예방접종과 초기 검진 비용을 조금 더 잡았어요.',
+    '시니어' => '나이가 많아 정기 검진과 병원비 여유분을 더 잡았어요.',
+    '노령기' => '나이가 많아 정기 검진과 병원비 여유분을 더 잡았어요.',
+    _ => '현재 나이에 맞춰 검진과 병원비 여유분을 조정했어요.',
+  };
+}
+
+String _plainConfidenceLine(String? value) {
+  return switch (value) {
+    'high' => '기록이 충분해서 이번 예측은 비교적 안정적인 편이에요.',
+    'medium' => '기록이 어느 정도 있어 예측 정확도가 중간 정도예요.',
+    _ => '기록이 더 쌓이면 이 금액은 더 개인화될 수 있어요.',
+  };
+}
+
+String _plainForecastDriverLabel(String label) {
+  if (label.contains('기본 식비')) return '사료비';
+  if (label.contains('미용') || label.contains('코트')) return '미용비';
+  if (label.contains('고정지출')) return '최근 입력한 생활비';
+  if (label.contains('보험')) return '보험료';
+  if (label.contains('예방관리 기준')) return '기본 병원 관리비';
+  if (label.contains('예방관리 앵커')) return '기본 병원비 보정';
+  if (label.contains('추가 검진')) return '나이에 따른 검진비';
+  if (label.contains('반복 의료비')) return '최근 반복 병원비';
+  if (label.contains('질환') || label.contains('복약')) return '질환/복약 관리비';
+  if (label.contains('체중')) return '체중 관리비';
+  if (label.contains('돌발진료')) return '갑작스러운 병원비 대비';
+  if (label.contains('검사·입원')) return '검사/입원 대비금';
+  if (label.contains('변동성')) return '들쭉날쭉한 병원비';
+  if (label.contains('병원 방문')) return '최근 병원 방문 횟수';
+  if (label.endsWith('리스크')) return label.replaceAll(' 리스크', '');
+  return label;
+}
+
+String _plainForecastDriverReason(JsonMap driver) {
+  final label = driver['label'] as String? ?? '';
+  if (label.contains('기본 식비')) {
+    return '체중에 맞춰 매달 필요한 사료비를 잡았어요.';
+  }
+  if (label.contains('미용') || label.contains('코트')) {
+    return '견종 특성상 필요한 미용과 털 관리 비용이에요.';
+  }
+  if (label.contains('고정지출')) {
+    return '최근 입력한 사료, 미용, 용품비 기록을 반영했어요.';
+  }
+  if (label.contains('보험')) {
+    return '보험 가입 여부와 보험료 기록을 반영했어요.';
+  }
+  if (label.contains('예방관리 기준')) {
+    return '검진, 예방접종, 예방약처럼 미리 계획할 수 있는 병원비예요.';
+  }
+  if (label.contains('예방관리 앵커')) {
+    return '기본 병원비가 너무 낮게 잡히지 않도록 보정했어요.';
+  }
+  if (label.contains('추가 검진')) {
+    return '나이에 따라 더 자주 필요한 검진 비용을 더했어요.';
+  }
+  if (label.contains('반복 의료비')) {
+    return '최근 반복해서 쓴 병원비가 있으면 앞으로도 일부 이어질 수 있어요.';
+  }
+  if (label.contains('질환') || label.contains('복약')) {
+    return '현재 등록된 질환이나 복용 중인 약이 있어 관리비를 더 잡았어요.';
+  }
+  if (label.contains('체중')) {
+    return '목표 체중과 차이가 있으면 관리 비용이 조금 더 들 수 있어요.';
+  }
+  if (label.contains('돌발진료')) {
+    return '갑자기 병원에 가거나 검사를 받을 상황에 대비한 금액이에요.';
+  }
+  if (label.contains('검사·입원')) {
+    return '입원, 엑스선, 초음파처럼 큰 병원비가 생길 수 있는 상황을 대비했어요.';
+  }
+  if (label.contains('변동성')) {
+    return '최근 병원비가 들쭉날쭉하면 여유 비용을 더 잡아요.';
+  }
+  if (label.contains('병원 방문')) {
+    return '최근 병원 방문이 많을수록 다음 병원비 가능성도 높게 봐요.';
+  }
+  return '이 항목이 월 예상 비용에 영향을 줬어요.';
 }
 
 // 비용 예측 인사이트 종류에 맞는 색을 반환합니다.

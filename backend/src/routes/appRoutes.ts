@@ -86,10 +86,12 @@ const catAttachmentUpload = multer({
   limits: { fileSize: 8 * 1024 * 1024 },
 });
 
+// 인증 미들웨어가 넣어 둔 사용자 ID를 라우트 내부에서 일관된 이름으로 꺼냅니다.
 function userId(req: AuthedRequest) {
   return req.userId;
 }
 
+// 반려견을 조회할 수 있는 owner 또는 active 가족 구성원인지 확인합니다.
 async function requireDogAccess(ownerId: bigint, dogId: bigint) {
   const dog = await prisma.dog.findFirst({
     where: {
@@ -106,6 +108,7 @@ async function requireDogAccess(ownerId: bigint, dogId: bigint) {
   return dog;
 }
 
+// 멤버십 관리처럼 소유자 권한이 필요한 작업에서 owner 권한을 확인합니다.
 async function requireDogOwnerAccess(ownerId: bigint, dogId: bigint) {
   const dog = await prisma.dog.findFirst({
     where: {
@@ -126,6 +129,7 @@ async function requireDogOwnerAccess(ownerId: bigint, dogId: bigint) {
   return dog;
 }
 
+// 기록 생성/수정/삭제처럼 쓰기 권한이 필요한 작업에서 owner/editor인지 확인합니다.
 async function requireDogWriteAccess(userId: bigint, dogId: bigint) {
   const dog = await prisma.dog.findFirst({
     where: {
@@ -150,6 +154,7 @@ async function requireDogWriteAccess(userId: bigint, dogId: bigint) {
   return dog;
 }
 
+// 현재 사용자가 특정 반려견에 대해 어떤 협업 역할을 갖는지 계산합니다.
 async function dogAccessRole(userId: bigint, dog: { id: bigint; primaryOwnerId: bigint }) {
   if (dog.primaryOwnerId === userId) return "owner";
   const membership = await prisma.dogMembership.findFirst({
@@ -159,17 +164,21 @@ async function dogAccessRole(userId: bigint, dog: { id: bigint; primaryOwnerId: 
   return (membership?.role as AccessRole | undefined) ?? null;
 }
 
+// 반려견 접근 가능 여부와 역할을 한 번에 구해 민감 기록 필터링에 사용합니다.
 async function dogAccessContext(viewerId: bigint, dogId: bigint) {
   const dog = await requireDogAccess(viewerId, dogId);
   const role = await dogAccessRole(viewerId, dog);
   return { dog, role };
 }
 
+// 가족 구성원과 기록 작성자 정보를 userId 기준 디렉터리로 묶습니다.
+// 목록 응답에서 작성자/담당자를 반복 조회하지 않도록 한 번에 보강합니다.
 async function loadDogUserDirectory(dogId: bigint, extraUserIds: Array<bigint | null | undefined> = []) {
   const memberships = await prisma.dogMembership.findMany({
     where: { dogId, status: "active" },
     include: { user: { select: userSummarySelect } },
   });
+  // 활성 가족 구성원을 먼저 넣어 작성자/담당자 이름 표시의 기본 디렉터리를 만듭니다.
   const directory = buildUserDirectory(memberships.map((membership) => membership.user));
   const missingUserIds = extraUserIds
     .filter((id): id is bigint => id !== null && id !== undefined)
@@ -186,6 +195,7 @@ async function loadDogUserDirectory(dogId: bigint, extraUserIds: Array<bigint | 
   return directory;
 }
 
+// 일정 담당자로 지정된 사용자가 해당 반려견 가족 구성원인지 검증합니다.
 async function parseAssignableUserId(
   value: unknown,
   dogId: bigint,
@@ -214,6 +224,7 @@ async function parseAssignableUserId(
   return assignedTo;
 }
 
+// 멤버십 role 입력값을 owner/editor/viewer 중 하나로 제한합니다.
 function normalizeMembershipRole(value: unknown) {
   if (value === "owner" || value === "editor" || value === "viewer") {
     return value;
@@ -225,6 +236,7 @@ function normalizeMembershipRole(value: unknown) {
   );
 }
 
+// 특정 멤버십을 수정/삭제할 수 있는 owner 권한을 확인합니다.
 async function requireMembershipOwnerAccess(ownerId: bigint, membershipId: bigint) {
   const membership = await prisma.dogMembership.findUnique({
     where: { id: membershipId },
@@ -236,6 +248,7 @@ async function requireMembershipOwnerAccess(ownerId: bigint, membershipId: bigin
   return membership;
 }
 
+// 특정 돌봄 일정이 현재 사용자에게 보이는 반려견의 일정인지 확인합니다.
 async function requireScheduleAccess(ownerId: bigint, scheduleId: bigint) {
   const schedule = await prisma.careSchedule.findUnique({
     where: { id: scheduleId },
@@ -245,6 +258,7 @@ async function requireScheduleAccess(ownerId: bigint, scheduleId: bigint) {
   return schedule;
 }
 
+// 돌봄 일정 수정/완료/건너뛰기처럼 쓰기 작업 전에 owner/editor 권한을 확인합니다.
 async function requireScheduleWriteAccess(ownerId: bigint, scheduleId: bigint) {
   const schedule = await prisma.careSchedule.findUnique({
     where: { id: scheduleId },
@@ -254,6 +268,7 @@ async function requireScheduleWriteAccess(ownerId: bigint, scheduleId: bigint) {
   return schedule;
 }
 
+// 질환 기록 상세 조회나 삭제 전 해당 반려견 접근 권한을 확인합니다.
 async function requireConditionAccess(ownerId: bigint, conditionId: bigint) {
   const condition = await prisma.dogCondition.findUnique({
     where: { id: conditionId },
@@ -263,6 +278,7 @@ async function requireConditionAccess(ownerId: bigint, conditionId: bigint) {
   return condition;
 }
 
+// 질환 기록 생성/수정/삭제 전에 쓰기 권한을 확인합니다.
 async function requireConditionWriteAccess(ownerId: bigint, conditionId: bigint) {
   const condition = await prisma.dogCondition.findUnique({
     where: { id: conditionId },
@@ -272,6 +288,7 @@ async function requireConditionWriteAccess(ownerId: bigint, conditionId: bigint)
   return condition;
 }
 
+// 복약 기록 조회 전 반려견 접근 권한을 확인합니다.
 async function requireMedicationAccess(ownerId: bigint, medicationId: bigint) {
   const medication = await prisma.dogMedication.findUnique({
     where: { id: medicationId },
@@ -282,6 +299,7 @@ async function requireMedicationAccess(ownerId: bigint, medicationId: bigint) {
   return medication;
 }
 
+// 복약 기록 변경 전 owner/editor 권한을 확인합니다.
 async function requireMedicationWriteAccess(ownerId: bigint, medicationId: bigint) {
   const medication = await prisma.dogMedication.findUnique({
     where: { id: medicationId },
@@ -292,6 +310,7 @@ async function requireMedicationWriteAccess(ownerId: bigint, medicationId: bigin
   return medication;
 }
 
+// PATCH 요청에서 날짜 필드가 들어왔는지와 null로 지우려는 의도인지 구분합니다.
 function patchOptionalDate(body: Record<string, unknown>, key: string) {
   if (!Object.prototype.hasOwnProperty.call(body, key)) return undefined;
   const value = body[key];
@@ -299,10 +318,12 @@ function patchOptionalDate(body: Record<string, unknown>, key: string) {
   return optionalDate(value);
 }
 
+// 반복 일정의 다음 예정일을 계산하기 위한 단순 날짜 더하기 헬퍼입니다.
 function addDays(base: Date, days: number) {
   return new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
+// 첨부파일 타입 입력을 허용된 코드로 제한하고, 알 수 없는 값은 other로 안전하게 낮춥니다.
 function normalizeAttachmentType(value: unknown) {
   if (typeof value !== "string" || !attachmentFileTypes.has(value)) {
     return "other";
@@ -310,6 +331,8 @@ function normalizeAttachmentType(value: unknown) {
   return value;
 }
 
+// 저장된 상대 파일 URL을 실제 업로드 루트 하위 절대 경로로 변환합니다.
+// 경로 탈출 시도를 막기 위해 resolve 결과가 uploadRoot 안에 있는지 확인합니다.
 function resolveUploadPath(fileUrl: string) {
   const absolute = path.resolve(uploadRoot, fileUrl);
   if (
@@ -321,6 +344,7 @@ function resolveUploadPath(fileUrl: string) {
   return absolute;
 }
 
+// 첨부 파일 row를 삭제할 때 실제 파일도 함께 지우되, 이미 없는 파일은 성공으로 처리합니다.
 async function deleteAttachmentFile(fileUrl: string) {
   try {
     await fsp.unlink(resolveUploadPath(fileUrl));
@@ -329,6 +353,8 @@ async function deleteAttachmentFile(fileUrl: string) {
   }
 }
 
+// 반복 일정 완료/건너뛰기 후 다음 회차 일정을 생성합니다.
+// 반복 주기가 없는 일정은 다음 row를 만들지 않고 null을 반환합니다.
 async function createNextRecurringSchedule(
   schedule: Awaited<ReturnType<typeof requireScheduleAccess>>,
   createdBy: bigint,
@@ -351,6 +377,8 @@ async function createNextRecurringSchedule(
   });
 }
 
+// 건강 로그 조회 시 민감 기록 권한까지 확인합니다.
+// viewer는 본인이 작성한 민감 기록만 볼 수 있도록 collaboration 규칙을 적용합니다.
 async function requireHealthLogAccess(ownerId: bigint, logId: bigint) {
   const log = await prisma.healthLog.findUnique({ where: { id: logId } });
   if (!log) throw new HttpError(404, "NOT_FOUND", "health log not found");
@@ -368,6 +396,7 @@ async function requireHealthLogAccess(ownerId: bigint, logId: bigint) {
   return log;
 }
 
+// 건강 로그 수정/삭제 전 owner/editor 권한을 확인합니다.
 async function requireHealthLogWriteAccess(ownerId: bigint, logId: bigint) {
   const log = await prisma.healthLog.findUnique({ where: { id: logId } });
   if (!log) throw new HttpError(404, "NOT_FOUND", "health log not found");
@@ -375,6 +404,7 @@ async function requireHealthLogWriteAccess(ownerId: bigint, logId: bigint) {
   return log;
 }
 
+// 병원 방문 기록 조회 시 민감 기록 접근 가능 여부를 함께 검증합니다.
 async function requireMedicalVisitAccess(ownerId: bigint, visitId: bigint) {
   const visit = await prisma.medicalVisit.findUnique({
     where: { id: visitId },
@@ -394,6 +424,7 @@ async function requireMedicalVisitAccess(ownerId: bigint, visitId: bigint) {
   return visit;
 }
 
+// 병원 방문 기록 변경 전 owner/editor 권한을 확인합니다.
 async function requireMedicalVisitWriteAccess(ownerId: bigint, visitId: bigint) {
   const visit = await prisma.medicalVisit.findUnique({
     where: { id: visitId },
@@ -403,6 +434,7 @@ async function requireMedicalVisitWriteAccess(ownerId: bigint, visitId: bigint) 
   return visit;
 }
 
+// 병원 방문 첨부파일이 현재 사용자가 접근 가능한 반려견 기록에 속하는지 확인합니다.
 async function requireAttachmentAccess(ownerId: bigint, attachmentId: bigint) {
   const attachment = await prisma.medicalVisitAttachment.findUnique({
     where: { id: attachmentId },
@@ -414,6 +446,7 @@ async function requireAttachmentAccess(ownerId: bigint, attachmentId: bigint) {
   return attachment;
 }
 
+// 첨부파일 추가/삭제 전 연결된 병원 방문의 반려견 쓰기 권한을 확인합니다.
 async function requireAttachmentWriteAccess(ownerId: bigint, attachmentId: bigint) {
   const attachment = await prisma.medicalVisitAttachment.findUnique({
     where: { id: attachmentId },
@@ -425,6 +458,7 @@ async function requireAttachmentWriteAccess(ownerId: bigint, attachmentId: bigin
   return attachment;
 }
 
+// 지출 기록 조회 시 민감 지출 권한을 함께 확인합니다.
 async function requireExpenseAccess(ownerId: bigint, expenseId: bigint) {
   const expense = await prisma.expense.findUnique({ where: { id: expenseId } });
   if (!expense) throw new HttpError(404, "NOT_FOUND", "expense not found");
@@ -442,6 +476,7 @@ async function requireExpenseAccess(ownerId: bigint, expenseId: bigint) {
   return expense;
 }
 
+// 지출 기록 수정/삭제 전 owner/editor 권한을 확인합니다.
 async function requireExpenseWriteAccess(ownerId: bigint, expenseId: bigint) {
   const expense = await prisma.expense.findUnique({ where: { id: expenseId } });
   if (!expense) throw new HttpError(404, "NOT_FOUND", "expense not found");
@@ -449,12 +484,14 @@ async function requireExpenseWriteAccess(ownerId: bigint, expenseId: bigint) {
   return expense;
 }
 
+// 목록 API의 page/pageSize 쿼리를 안전한 범위로 정규화합니다.
 function parsePaging(req: AuthedRequest) {
   const page = Math.max(1, Number(req.query.page ?? 1));
   const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize ?? 20)));
   return { page, pageSize, skip: (page - 1) * pageSize };
 }
 
+// 타임라인 필터 입력을 내부에서 쓰는 타입 코드로 변환합니다.
 function timelineType(value: unknown) {
   if (value === "health" || value === "health_log") return "health_log";
   if (value === "visit" || value === "medical_visit") return "medical_visit";
@@ -462,6 +499,8 @@ function timelineType(value: unknown) {
   return "all";
 }
 
+// Prisma JSON 값을 객체 형태로 안전하게 좁힙니다.
+// null, 배열, 원시값은 화면 응답용 객체로 쓸 수 없으므로 null로 처리합니다.
 function jsonRecord(value: Prisma.JsonValue | null | undefined) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return null;
@@ -469,6 +508,8 @@ function jsonRecord(value: Prisma.JsonValue | null | undefined) {
   return value as Prisma.JsonObject;
 }
 
+// visitReport row를 모바일이 바로 쓰는 응답 구조로 변환합니다.
+// summaryJson 안의 공유 상태와 DB의 pdfUrl을 합쳐 share 블록을 보강합니다.
 function visitReportResponse(
   report: Awaited<ReturnType<typeof prisma.visitReport.findFirst>>,
 ) {
@@ -489,6 +530,8 @@ function visitReportResponse(
   };
 }
 
+// 협업 메타데이터를 일반 기록 응답에 공통으로 붙입니다.
+// 작성자 라벨, 민감 기록 여부, 권한별 편집 가능 여부를 한 구조로 제공합니다.
 function recordResponse<T extends {
   createdBy?: bigint | null;
   createdAt?: Date | null;
@@ -511,6 +554,7 @@ function recordResponse<T extends {
   };
 }
 
+// 활동 피드 이벤트가 현재 사용자에게 보여도 되는지 민감 기록 규칙으로 판단합니다.
 function auditEventVisible<T extends {
   actorId: bigint | null;
   metadata: Prisma.JsonValue | null;
@@ -524,6 +568,7 @@ function auditEventVisible<T extends {
   });
 }
 
+// 감사 이벤트를 화면 표시용 actorLabel과 JSON metadata로 변환합니다.
 function auditEventResponse<T extends {
   actorId: bigint | null;
   action: string;
@@ -542,6 +587,7 @@ function auditEventResponse<T extends {
   };
 }
 
+// 돌봄 일정 row에 carePlan, 담당자, 협업 메타데이터를 붙여 응답합니다.
 function careScheduleResponse<T extends {
   id: bigint;
   scheduleType: string;
@@ -584,6 +630,7 @@ function careScheduleResponse<T extends {
   };
 }
 
+// DB에 저장된 예측 row를 모바일 카드에서 쓰는 숫자/설명 구조로 바꿉니다.
 function forecastResponse(
   row: Awaited<ReturnType<typeof latestForecasts>>["basic"],
 ) {
@@ -613,6 +660,7 @@ appRoutes.post(
     const dogInput = req.body.dog ?? {};
     const baseDate = optionalDate(req.body.baseDate) ?? new Date();
 
+    // 반려견, owner 멤버십, 초기 질환/복약, 기본 케어 일정, 첫 비용 예측을 하나의 원자적 작업으로 묶습니다.
     const result = await prisma.$transaction(async (tx) => {
       const dog = await tx.dog.create({
         data: {
@@ -739,6 +787,7 @@ appRoutes.post(
   "/dogs",
   asyncHandler(async (req, res) => {
     const ownerId = userId(req as AuthedRequest);
+    // 직접 등록 API도 반려견 생성과 owner 멤버십 생성을 같은 트랜잭션으로 처리합니다.
     const dog = await prisma.$transaction(async (tx) => {
       const created = await tx.dog.create({
         data: {
@@ -2172,6 +2221,7 @@ appRoutes.post(
     const ownerId = userId(req as AuthedRequest);
     const dogId = parseId(req.params.dogId, "dogId");
     await requireDogWriteAccess(ownerId, dogId);
+    // 병원 방문과 선택적 연결 지출을 같이 저장해 방문-비용 참조가 중간에 끊기지 않게 합니다.
     const result = await prisma.$transaction(async (tx) => {
       const visit = await tx.medicalVisit.create({
         data: {
@@ -2580,11 +2630,16 @@ appRoutes.get(
     const expenses = await prisma.expense.findMany({
       where: { dogId, ...sensitiveRecordWhere(role, ownerId), expenseDate: { gte: threeMonthsAgo } },
     });
+    // 통계 카드 여러 곳에서 같은 합계 계산을 사용하므로 금액 합산을 작은 헬퍼로 고정합니다.
     const sumAmount = (exps: typeof expenses) => exps.reduce((s, e) => s + Number(e.amount), 0);
+    // 오늘, 이번 주, 이번 달 합계는 프런트 상단 지출 요약 카드에 그대로 대응됩니다.
     const todayTotal = sumAmount(expenses.filter((e) => new Date(e.expenseDate) >= todayStart));
+    // 이번 주 합계는 현재 로컬 주 시작일 이후의 지출만 포함합니다.
     const weekTotal = sumAmount(expenses.filter((e) => new Date(e.expenseDate) >= weekStart));
+    // 이번 달 카테고리 breakdown은 월 시작일 이후 지출만 대상으로 계산합니다.
     const monthExpenses = expenses.filter((e) => new Date(e.expenseDate) >= monthStart);
     const monthTotal = sumAmount(monthExpenses);
+    // 이번 달 카테고리별 지출 비율을 만들어 도넛/목록형 breakdown에 재사용합니다.
     const catMap: Record<string, number> = {};
     for (const e of monthExpenses) {
       catMap[e.expenseCategory] = (catMap[e.expenseCategory] ?? 0) + Number(e.amount);
@@ -2594,8 +2649,10 @@ appRoutes.get(
       .sort((a, b) => b.amount - a.amount);
     const monthlyTotals = [];
     for (let i = 2; i >= 0; i--) {
+      // 최근 3개월 막대 차트는 월 시작/월 종료 경계 안에 들어온 지출만 합산합니다.
       const ms = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const me = new Date(now.getFullYear(), now.getMonth() - i + 1, 0);
+      // 현재 반복 중인 월 하나에 해당하는 지출만 추려 막대 하나의 높이를 계산합니다.
       const mExps = expenses.filter((e) => new Date(e.expenseDate) >= ms && new Date(e.expenseDate) <= me);
       monthlyTotals.push({ year: ms.getFullYear(), month: ms.getMonth() + 1, amount: sumAmount(mExps) });
     }
@@ -2797,6 +2854,7 @@ appRoutes.get(
 
 // ─── Cat helpers ────────────────────────────────────────────────────────────
 
+// 고양이 프로필을 조회할 수 있는 owner 또는 active 가족 구성원인지 확인합니다.
 async function requireCatAccess(ownerId: bigint, catId: bigint) {
   const cat = await prisma.cat.findFirst({
     where: {
@@ -2811,6 +2869,7 @@ async function requireCatAccess(ownerId: bigint, catId: bigint) {
   return cat;
 }
 
+// 고양이 가족 초대/멤버십 변경처럼 owner 권한이 필요한 작업을 확인합니다.
 async function requireCatOwnerAccess(ownerId: bigint, catId: bigint) {
   const cat = await prisma.cat.findFirst({
     where: {
@@ -2825,6 +2884,7 @@ async function requireCatOwnerAccess(ownerId: bigint, catId: bigint) {
   return cat;
 }
 
+// 고양이 기록을 생성/수정/삭제할 수 있는 owner/editor 권한을 확인합니다.
 async function requireCatWriteAccess(uid: bigint, catId: bigint) {
   const cat = await prisma.cat.findFirst({
     where: {
@@ -2839,6 +2899,7 @@ async function requireCatWriteAccess(uid: bigint, catId: bigint) {
   return cat;
 }
 
+// 현재 사용자가 특정 고양이에 대해 어떤 협업 역할을 갖는지 계산합니다.
 async function catAccessRole(uid: bigint, cat: { id: bigint; primaryOwnerId: bigint }) {
   if (cat.primaryOwnerId === uid) return "owner";
   const membership = await prisma.catMembership.findFirst({
@@ -2848,17 +2909,20 @@ async function catAccessRole(uid: bigint, cat: { id: bigint; primaryOwnerId: big
   return (membership?.role as AccessRole | undefined) ?? null;
 }
 
+// 고양이 접근 가능 여부와 역할을 한 번에 구해 민감 기록 필터링에 사용합니다.
 async function catAccessContext(viewerId: bigint, catId: bigint) {
   const cat = await requireCatAccess(viewerId, catId);
   const role = await catAccessRole(viewerId, cat);
   return { cat, role };
 }
 
+// 고양이 가족 구성원과 기록 작성자 정보를 userId 기준 디렉터리로 묶습니다.
 async function loadCatUserDirectory(catId: bigint, extraUserIds: Array<bigint | null | undefined> = []) {
   const memberships = await prisma.catMembership.findMany({
     where: { catId, status: "active" },
     include: { user: { select: userSummarySelect } },
   });
+  // 활성 가족 구성원을 먼저 넣어 작성자/담당자 이름 표시의 기본 디렉터리를 만듭니다.
   const directory = buildUserDirectory(memberships.map((m) => m.user));
   const missingUserIds = extraUserIds
     .filter((id): id is bigint => id !== null && id !== undefined)
@@ -2875,6 +2939,7 @@ async function loadCatUserDirectory(catId: bigint, extraUserIds: Array<bigint | 
   return directory;
 }
 
+// 고양이 일정 담당자로 지정된 사용자가 해당 고양이 가족 구성원인지 검증합니다.
 async function parseAssignableUserIdForCat(value: unknown, catId: bigint, label = "assignedToUserId") {
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
@@ -2895,6 +2960,7 @@ async function parseAssignableUserIdForCat(value: unknown, catId: bigint, label 
   return assignedTo;
 }
 
+// 특정 고양이 멤버십을 수정/삭제할 수 있는 owner 권한을 확인합니다.
 async function requireCatMembershipOwnerAccess(ownerId: bigint, membershipId: bigint) {
   const membership = await prisma.catMembership.findUnique({ where: { id: membershipId } });
   if (!membership) throw new HttpError(404, "NOT_FOUND", "membership not found");
@@ -2902,6 +2968,7 @@ async function requireCatMembershipOwnerAccess(ownerId: bigint, membershipId: bi
   return membership;
 }
 
+// 고양이 돌봄 일정 조회 전 접근 권한을 확인합니다.
 async function requireCatScheduleAccess(ownerId: bigint, scheduleId: bigint) {
   const schedule = await prisma.catCareSchedule.findUnique({ where: { id: scheduleId } });
   if (!schedule) throw new HttpError(404, "NOT_FOUND", "schedule not found");
@@ -2909,6 +2976,7 @@ async function requireCatScheduleAccess(ownerId: bigint, scheduleId: bigint) {
   return schedule;
 }
 
+// 고양이 돌봄 일정 변경 전 owner/editor 권한을 확인합니다.
 async function requireCatScheduleWriteAccess(ownerId: bigint, scheduleId: bigint) {
   const schedule = await prisma.catCareSchedule.findUnique({ where: { id: scheduleId } });
   if (!schedule) throw new HttpError(404, "NOT_FOUND", "schedule not found");
@@ -2916,6 +2984,7 @@ async function requireCatScheduleWriteAccess(ownerId: bigint, scheduleId: bigint
   return schedule;
 }
 
+// 고양이 질환 기록 변경 전 owner/editor 권한을 확인합니다.
 async function requireCatConditionWriteAccess(ownerId: bigint, conditionId: bigint) {
   const condition = await prisma.catCondition.findUnique({ where: { id: conditionId } });
   if (!condition) throw new HttpError(404, "NOT_FOUND", "condition not found");
@@ -2923,6 +2992,7 @@ async function requireCatConditionWriteAccess(ownerId: bigint, conditionId: bigi
   return condition;
 }
 
+// 고양이 복약 기록 변경 전 owner/editor 권한을 확인합니다.
 async function requireCatMedicationWriteAccess(ownerId: bigint, medicationId: bigint) {
   const medication = await prisma.catMedication.findUnique({ where: { id: medicationId } });
   if (!medication) throw new HttpError(404, "NOT_FOUND", "medication not found");
@@ -2930,6 +3000,7 @@ async function requireCatMedicationWriteAccess(ownerId: bigint, medicationId: bi
   return medication;
 }
 
+// 고양이 건강 로그 조회 시 민감 기록 권한까지 확인합니다.
 async function requireCatHealthLogAccess(ownerId: bigint, logId: bigint) {
   const log = await prisma.catHealthLog.findUnique({ where: { id: logId } });
   if (!log) throw new HttpError(404, "NOT_FOUND", "health log not found");
@@ -2940,6 +3011,7 @@ async function requireCatHealthLogAccess(ownerId: bigint, logId: bigint) {
   return log;
 }
 
+// 고양이 건강 로그 수정/삭제 전 owner/editor 권한을 확인합니다.
 async function requireCatHealthLogWriteAccess(ownerId: bigint, logId: bigint) {
   const log = await prisma.catHealthLog.findUnique({ where: { id: logId } });
   if (!log) throw new HttpError(404, "NOT_FOUND", "health log not found");
@@ -2947,6 +3019,7 @@ async function requireCatHealthLogWriteAccess(ownerId: bigint, logId: bigint) {
   return log;
 }
 
+// 고양이 병원 방문 기록 조회 시 민감 기록 접근 가능 여부를 함께 검증합니다.
 async function requireCatMedicalVisitAccess(ownerId: bigint, visitId: bigint) {
   const visit = await prisma.catMedicalVisit.findUnique({ where: { id: visitId } });
   if (!visit) throw new HttpError(404, "NOT_FOUND", "medical visit not found");
@@ -2957,6 +3030,7 @@ async function requireCatMedicalVisitAccess(ownerId: bigint, visitId: bigint) {
   return visit;
 }
 
+// 고양이 병원 방문 기록 변경 전 owner/editor 권한을 확인합니다.
 async function requireCatMedicalVisitWriteAccess(ownerId: bigint, visitId: bigint) {
   const visit = await prisma.catMedicalVisit.findUnique({ where: { id: visitId } });
   if (!visit) throw new HttpError(404, "NOT_FOUND", "medical visit not found");
@@ -2964,6 +3038,7 @@ async function requireCatMedicalVisitWriteAccess(ownerId: bigint, visitId: bigin
   return visit;
 }
 
+// 고양이 병원 방문 첨부파일이 접근 가능한 기록에 속하는지 확인합니다.
 async function requireCatAttachmentAccess(ownerId: bigint, attachmentId: bigint) {
   const attachment = await prisma.catMedicalVisitAttachment.findUnique({
     where: { id: attachmentId },
@@ -2974,6 +3049,7 @@ async function requireCatAttachmentAccess(ownerId: bigint, attachmentId: bigint)
   return attachment;
 }
 
+// 고양이 첨부파일 추가/삭제 전 연결된 방문 기록의 쓰기 권한을 확인합니다.
 async function requireCatAttachmentWriteAccess(ownerId: bigint, attachmentId: bigint) {
   const attachment = await prisma.catMedicalVisitAttachment.findUnique({
     where: { id: attachmentId },
@@ -2984,6 +3060,7 @@ async function requireCatAttachmentWriteAccess(ownerId: bigint, attachmentId: bi
   return attachment;
 }
 
+// 고양이 지출 기록 조회 시 민감 지출 권한을 함께 확인합니다.
 async function requireCatExpenseAccess(ownerId: bigint, expenseId: bigint) {
   const expense = await prisma.catExpense.findUnique({ where: { id: expenseId } });
   if (!expense) throw new HttpError(404, "NOT_FOUND", "expense not found");
@@ -2994,6 +3071,7 @@ async function requireCatExpenseAccess(ownerId: bigint, expenseId: bigint) {
   return expense;
 }
 
+// 고양이 지출 기록 수정/삭제 전 owner/editor 권한을 확인합니다.
 async function requireCatExpenseWriteAccess(ownerId: bigint, expenseId: bigint) {
   const expense = await prisma.catExpense.findUnique({ where: { id: expenseId } });
   if (!expense) throw new HttpError(404, "NOT_FOUND", "expense not found");
@@ -3001,6 +3079,7 @@ async function requireCatExpenseWriteAccess(ownerId: bigint, expenseId: bigint) 
   return expense;
 }
 
+// 고양이 반복 일정 완료/건너뛰기 후 다음 회차 일정을 생성합니다.
 async function createNextRecurringCatSchedule(
   schedule: Awaited<ReturnType<typeof requireCatScheduleAccess>>,
   createdBy: bigint,
@@ -3023,6 +3102,7 @@ async function createNextRecurringCatSchedule(
   });
 }
 
+// 고양이 visitReport row를 모바일이 바로 쓰는 응답 구조로 변환합니다.
 function catVisitReportResponse(
   report: Awaited<ReturnType<typeof prisma.catVisitReport.findFirst>>,
 ) {
@@ -3052,6 +3132,7 @@ appRoutes.post(
     const catInput = req.body.cat ?? {};
     const baseDate = optionalDate(req.body.baseDate) ?? new Date();
 
+    // 고양이, owner 멤버십, 초기 질환/복약, 기본 케어 일정, 첫 비용 예측을 하나의 원자적 작업으로 묶습니다.
     const result = await prisma.$transaction(async (tx) => {
       const cat = await tx.cat.create({
         data: {
@@ -3130,6 +3211,7 @@ appRoutes.post(
   "/cats",
   asyncHandler(async (req, res) => {
     const ownerId = userId(req as AuthedRequest);
+    // 직접 등록 API도 고양이 생성과 owner 멤버십 생성을 같은 트랜잭션으로 처리합니다.
     const cat = await prisma.$transaction(async (tx) => {
       const created = await tx.cat.create({
         data: {
@@ -3378,6 +3460,7 @@ appRoutes.get(
         canEditRecords ? Promise.resolve(0) : prisma.catExpense.count({ where: { catId, isSensitive: true, NOT: { createdBy: ownerId } } }),
       ]);
 
+    // 대시보드 카드에서 멤버 역할과 작성자 이름을 한 번에 표시하기 위한 사용자 디렉터리입니다.
     const userDirectory = buildUserDirectory(members.map((m) => m.user));
     const byCategory = Object.values(
       expenses.reduce<Record<string, { category: string; amount: number }>>((acc, e) => {
@@ -3412,6 +3495,7 @@ appRoutes.get(
       where: { catId, ...sensitiveRecordWhere(role, ownerId), status: typeof req.query.status === "string" ? req.query.status : undefined },
       orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
     });
+    // 조건 목록의 createdBy를 화면용 사용자 요약으로 보강합니다.
     const users = await loadCatUserDirectory(catId, conditions.map((c) => c.createdBy));
     ok(res, conditions.map((c) => recordResponse(c, ownerId, role, users)));
   }),
@@ -3487,6 +3571,7 @@ appRoutes.get(
       where: { catId, ...sensitiveRecordWhere(role, ownerId), isActive: onlyActive ? true : undefined },
       orderBy: [{ isActive: "desc" }, { updatedAt: "desc" }],
     });
+    // 복약 목록의 createdBy를 화면용 사용자 요약으로 보강합니다.
     const users = await loadCatUserDirectory(catId, medications.map((m) => m.createdBy));
     ok(res, medications.map((m) => recordResponse(m, ownerId, role, users)));
   }),
@@ -3588,6 +3673,7 @@ appRoutes.get(
       },
       orderBy: { dueDate: "asc" },
     });
+    // 일정 목록은 작성자와 담당자를 모두 보여야 하므로 두 userId를 함께 디렉터리에 넣습니다.
     const users = await loadCatUserDirectory(catId, schedules.flatMap((s) => [s.createdBy, s.assignedTo]));
     ok(res, schedules.map((s) => careScheduleResponse(s as Parameters<typeof careScheduleResponse>[0], ownerId, role, users)));
   }),
@@ -3745,6 +3831,7 @@ appRoutes.get(
       prisma.catHealthLog.findMany({ where, orderBy: { recordedAt: "desc" }, skip, take: pageSize }),
       prisma.catHealthLog.count({ where }),
     ]);
+    // 건강 로그 목록의 작성자 정보를 recordResponse에 함께 넘깁니다.
     const users = await loadCatUserDirectory(catId, items.map((item) => item.createdBy));
     ok(res, { items: items.map((item) => recordResponse(item, ownerId, role, users)), page, pageSize, total });
   }),
@@ -3834,6 +3921,7 @@ appRoutes.get(
       prisma.catMedicalVisit.findMany({ where: { catId, ...sensitiveRecordWhere(role, ownerId) }, orderBy: { visitDate: "desc" }, include: { attachments: { orderBy: { createdAt: "desc" } } }, skip, take: pageSize }),
       prisma.catMedicalVisit.count({ where: { catId, ...sensitiveRecordWhere(role, ownerId) } }),
     ]);
+    // 병원 방문 목록의 작성자 정보를 recordResponse에 함께 넘깁니다.
     const users = await loadCatUserDirectory(catId, items.map((item) => item.createdBy));
     ok(res, { items: items.map((item) => recordResponse(item, ownerId, role, users)), page, pageSize, total });
   }),
@@ -3845,6 +3933,7 @@ appRoutes.post(
     const ownerId = userId(req as AuthedRequest);
     const catId = parseId(req.params.catId, "catId");
     await requireCatWriteAccess(ownerId, catId);
+    // 고양이 병원 방문과 선택적 연결 지출을 같이 저장해 방문-비용 참조가 중간에 끊기지 않게 합니다.
     const result = await prisma.$transaction(async (tx) => {
       const visit = await tx.catMedicalVisit.create({
         data: {
@@ -4022,6 +4111,7 @@ appRoutes.get(
       prisma.catExpense.findMany({ where, orderBy: { expenseDate: "desc" }, skip, take: pageSize }),
       prisma.catExpense.count({ where }),
     ]);
+    // 지출 목록의 작성자 정보를 recordResponse에 함께 넘깁니다.
     const users = await loadCatUserDirectory(catId, items.map((item) => item.createdBy));
     ok(res, { items: items.map((item) => recordResponse(item, ownerId, role, users)), page, pageSize, total });
   }),
@@ -4092,11 +4182,16 @@ appRoutes.get(
     const expenses = await prisma.catExpense.findMany({
       where: { catId, ...sensitiveRecordWhere(role, ownerId), expenseDate: { gte: threeMonthsAgo } },
     });
+    // 통계 카드 여러 곳에서 같은 합계 계산을 사용하므로 금액 합산을 작은 헬퍼로 고정합니다.
     const sumAmount = (exps: typeof expenses) => exps.reduce((s, e) => s + Number(e.amount), 0);
+    // 오늘, 이번 주, 이번 달 합계는 고양이 지출 요약 카드에 그대로 대응됩니다.
     const todayTotal = sumAmount(expenses.filter((e) => new Date(e.expenseDate) >= todayStart));
+    // 이번 주 합계는 현재 로컬 주 시작일 이후의 지출만 포함합니다.
     const weekTotal = sumAmount(expenses.filter((e) => new Date(e.expenseDate) >= weekStart));
+    // 이번 달 카테고리 breakdown은 월 시작일 이후 지출만 대상으로 계산합니다.
     const monthExpenses = expenses.filter((e) => new Date(e.expenseDate) >= monthStart);
     const monthTotal = sumAmount(monthExpenses);
+    // 이번 달 카테고리별 지출 비율을 만들어 도넛/목록형 breakdown에 재사용합니다.
     const catMap: Record<string, number> = {};
     for (const e of monthExpenses) {
       catMap[e.expenseCategory] = (catMap[e.expenseCategory] ?? 0) + Number(e.amount);
@@ -4106,8 +4201,10 @@ appRoutes.get(
       .sort((a, b) => b.amount - a.amount);
     const monthlyTotals = [];
     for (let i = 2; i >= 0; i--) {
+      // 최근 3개월 막대 차트는 월 시작/월 종료 경계 안에 들어온 지출만 합산합니다.
       const ms = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const me = new Date(now.getFullYear(), now.getMonth() - i + 1, 0);
+      // 현재 반복 중인 월 하나에 해당하는 지출만 추려 막대 하나의 높이를 계산합니다.
       const mExps = expenses.filter((e) => new Date(e.expenseDate) >= ms && new Date(e.expenseDate) <= me);
       monthlyTotals.push({ year: ms.getFullYear(), month: ms.getMonth() + 1, amount: sumAmount(mExps) });
     }

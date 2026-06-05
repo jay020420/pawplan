@@ -223,10 +223,14 @@ export async function generateDefaultCareSchedules(tx: Tx, dogId: bigint, baseDa
   return templates.length;
 }
 
+// 새 고양이를 등록했을 때 기본 돌봄 일정을 생성합니다.
+// 고양이 예방접종과 검진 기준은 반려견과 다르므로 별도 템플릿을 사용하고, 이미 시스템 일정이 있으면 중복 생성을 피합니다.
 export async function generateDefaultCatCareSchedules(tx: Tx, catId: bigint, baseDate: Date, createdBy?: bigint) {
   const cat = await tx.cat.findUniqueOrThrow({ where: { id: catId } });
   const ageYears = cat.birthDate ? Math.max(0, (baseDate.getTime() - cat.birthDate.getTime()) / (365.25 * dayMs)) : 3;
 
+  // 기본 템플릿은 심장사상충, 구충, FVRCP, 광견병, 검진, 위생 관리를 포함합니다.
+  // 나이에 따라 기초 접종/노령묘 검진 문구와 반복 주기를 달리 잡습니다.
   const templates = [
     {
       scheduleType: "heartworm",
@@ -280,6 +284,7 @@ export async function generateDefaultCatCareSchedules(tx: Tx, catId: bigint, bas
     },
   ];
 
+  // sourceType=system 일정이 이미 있으면 온보딩 재시도나 재계산 과정에서 같은 일정이 중복되지 않게 합니다.
   const existing = await tx.catCareSchedule.count({ where: { catId, sourceType: "system" } });
   if (existing > 0) return 0;
 

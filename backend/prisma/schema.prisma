@@ -7,6 +7,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// 서비스 계정과 로그인 주체를 저장하며 반려견/고양이 소유와 협업 관계의 기준이 됩니다.
 model User {
   id           BigInt    @id @default(autoincrement())
   email        String    @unique @db.VarChar(255)
@@ -38,6 +39,7 @@ model User {
   @@map("users")
 }
 
+/// 반려견 프로필과 건강, 비용, 리포트 기록을 연결하는 핵심 반려동물 모델입니다.
 model Dog {
   id              BigInt    @id @default(autoincrement())
   primaryOwnerId  BigInt    @map("primary_owner_id")
@@ -55,7 +57,7 @@ model Dog {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  primaryOwner  User            @relation(fields: [primaryOwnerId], references: [id])
+  primaryOwner  User               @relation(fields: [primaryOwnerId], references: [id])
   memberships   DogMembership[]
   conditions    DogCondition[]
   medications   DogMedication[]
@@ -72,6 +74,7 @@ model Dog {
   @@map("dogs")
 }
 
+/// 반려견을 여러 사용자가 함께 관리할 수 있도록 사용자별 역할과 초대 상태를 저장합니다.
 model DogMembership {
   id        BigInt    @id @default(autoincrement())
   dogId     BigInt    @map("dog_id")
@@ -83,8 +86,8 @@ model DogMembership {
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  dog     Dog   @relation(fields: [dogId], references: [id], onDelete: Cascade)
-  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dog  Dog  @relation(fields: [dogId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([dogId, userId], map: "dog_memberships_dog_id_user_id_key")
   @@index([userId, status], map: "idx_dog_memberships_user_status")
@@ -92,6 +95,7 @@ model DogMembership {
   @@map("dog_memberships")
 }
 
+/// 반려견의 질환, 심각도, 민감 기록 여부를 관리합니다.
 model DogCondition {
   id            BigInt    @id @default(autoincrement())
   dogId         BigInt    @map("dog_id")
@@ -113,6 +117,7 @@ model DogCondition {
   @@map("dog_conditions")
 }
 
+/// 반려견 복약 이름, 용량, 복용 주기와 활성 상태를 저장합니다.
 model DogMedication {
   id             BigInt    @id @default(autoincrement())
   dogId          BigInt    @map("dog_id")
@@ -136,6 +141,7 @@ model DogMedication {
   @@map("dog_medications")
 }
 
+/// 반려견 케어 일정, 반복 주기, 담당자, 완료 상태를 관리합니다.
 model CareSchedule {
   id              BigInt    @id @default(autoincrement())
   dogId           BigInt    @map("dog_id")
@@ -164,6 +170,7 @@ model CareSchedule {
   @@map("care_schedules")
 }
 
+/// 반려견 체중, 증상, 배변 등 시간 기반 건강 로그를 저장합니다.
 model HealthLog {
   id           BigInt   @id @default(autoincrement())
   dogId        BigInt   @map("dog_id")
@@ -188,6 +195,7 @@ model HealthLog {
   @@map("health_logs")
 }
 
+/// 반려견 병원 방문, 진단, 처치, 후속 일정과 연결 비용을 저장합니다.
 model MedicalVisit {
   id               BigInt    @id @default(autoincrement())
   dogId            BigInt    @map("dog_id")
@@ -217,6 +225,7 @@ model MedicalVisit {
   @@map("medical_visits")
 }
 
+/// 반려견 병원 방문에 연결된 영수증이나 문서 첨부 파일 메타데이터입니다.
 model MedicalVisitAttachment {
   id               BigInt   @id @default(autoincrement())
   medicalVisitId   BigInt   @map("medical_visit_id")
@@ -236,6 +245,7 @@ model MedicalVisitAttachment {
   @@map("medical_visit_attachments")
 }
 
+/// 반려견 지출 내역과 비용 예측에 필요한 카테고리, 금액, 민감 여부를 저장합니다.
 model Expense {
   id              BigInt   @id @default(autoincrement())
   dogId           BigInt   @map("dog_id")
@@ -262,6 +272,7 @@ model Expense {
   @@map("expenses")
 }
 
+/// 반려견 월간 비용 예측 결과와 신뢰도, 근거 JSON을 저장합니다.
 model CostForecast {
   id               BigInt   @id @default(autoincrement())
   dogId            BigInt   @map("dog_id")
@@ -286,6 +297,7 @@ model CostForecast {
   @@map("cost_forecasts")
 }
 
+/// 반려견 병원 방문 전 요약 리포트와 질문, 누락 기록 정보를 저장합니다.
 model VisitReport {
   id           BigInt   @id @default(autoincrement())
   dogId        BigInt   @map("dog_id")
@@ -305,6 +317,7 @@ model VisitReport {
   @@map("visit_reports")
 }
 
+/// 고양이 프로필과 건강, 비용, 리포트 기록을 연결하는 핵심 반려동물 모델입니다.
 model Cat {
   id              BigInt    @id @default(autoincrement())
   primaryOwnerId  BigInt    @map("primary_owner_id")
@@ -322,7 +335,7 @@ model Cat {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  primaryOwner  User                      @relation(fields: [primaryOwnerId], references: [id])
+  primaryOwner  User              @relation(fields: [primaryOwnerId], references: [id])
   memberships   CatMembership[]
   conditions    CatCondition[]
   medications   CatMedication[]
@@ -338,6 +351,7 @@ model Cat {
   @@map("cats")
 }
 
+/// 고양이를 여러 사용자가 함께 관리할 수 있도록 사용자별 역할과 초대 상태를 저장합니다.
 model CatMembership {
   id        BigInt    @id @default(autoincrement())
   catId     BigInt    @map("cat_id")
@@ -358,6 +372,7 @@ model CatMembership {
   @@map("cat_memberships")
 }
 
+/// 고양이 질환, 심각도, 민감 기록 여부를 관리합니다.
 model CatCondition {
   id            BigInt    @id @default(autoincrement())
   catId         BigInt    @map("cat_id")
@@ -379,6 +394,7 @@ model CatCondition {
   @@map("cat_conditions")
 }
 
+/// 고양이 복약 이름, 용량, 복용 주기와 활성 상태를 저장합니다.
 model CatMedication {
   id             BigInt    @id @default(autoincrement())
   catId          BigInt    @map("cat_id")
@@ -402,6 +418,7 @@ model CatMedication {
   @@map("cat_medications")
 }
 
+/// 고양이 케어 일정, 반복 주기, 담당자, 완료 상태를 관리합니다.
 model CatCareSchedule {
   id              BigInt    @id @default(autoincrement())
   catId           BigInt    @map("cat_id")
@@ -430,6 +447,7 @@ model CatCareSchedule {
   @@map("cat_care_schedules")
 }
 
+/// 고양이 체중, 증상, 배변 등 시간 기반 건강 로그를 저장합니다.
 model CatHealthLog {
   id           BigInt   @id @default(autoincrement())
   catId        BigInt   @map("cat_id")
@@ -454,6 +472,7 @@ model CatHealthLog {
   @@map("cat_health_logs")
 }
 
+/// 고양이 병원 방문, 진단, 처치, 후속 일정과 연결 비용을 저장합니다.
 model CatMedicalVisit {
   id               BigInt    @id @default(autoincrement())
   catId            BigInt    @map("cat_id")
@@ -483,6 +502,7 @@ model CatMedicalVisit {
   @@map("cat_medical_visits")
 }
 
+/// 고양이 병원 방문에 연결된 영수증이나 문서 첨부 파일 메타데이터입니다.
 model CatMedicalVisitAttachment {
   id               BigInt   @id @default(autoincrement())
   medicalVisitId   BigInt   @map("medical_visit_id")
@@ -502,6 +522,7 @@ model CatMedicalVisitAttachment {
   @@map("cat_medical_visit_attachments")
 }
 
+/// 고양이 지출 내역과 비용 예측에 필요한 카테고리, 금액, 민감 여부를 저장합니다.
 model CatExpense {
   id              BigInt   @id @default(autoincrement())
   catId           BigInt   @map("cat_id")
@@ -528,6 +549,7 @@ model CatExpense {
   @@map("cat_expenses")
 }
 
+/// 고양이 월간 비용 예측 결과와 신뢰도, 근거 JSON을 저장합니다.
 model CatCostForecast {
   id               BigInt   @id @default(autoincrement())
   catId            BigInt   @map("cat_id")
@@ -552,6 +574,7 @@ model CatCostForecast {
   @@map("cat_cost_forecasts")
 }
 
+/// 고양이 병원 방문 전 요약 리포트와 질문, 누락 기록 정보를 저장합니다.
 model CatVisitReport {
   id           BigInt   @id @default(autoincrement())
   catId        BigInt   @map("cat_id")
@@ -571,6 +594,7 @@ model CatVisitReport {
   @@map("cat_visit_reports")
 }
 
+/// 건강, 비용, 일정 등 주요 기록 변경 내역을 공동 보호자 활동 피드로 남깁니다.
 model RecordAuditEvent {
   id         BigInt   @id @default(autoincrement())
   dogId      BigInt   @map("dog_id")

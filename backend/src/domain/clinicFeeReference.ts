@@ -69,6 +69,8 @@ const sourceUrl = "https://animalclinicfee.or.kr/info/payInfo.do";
 
 let cachedSnapshot: ClinicFeeSnapshot | null | undefined;
 
+// 공개 진료비 스냅샷 JSON을 한 번만 읽어 메모리에 보관합니다.
+// 파일이 없는 배포 환경에서도 예측 엔진이 죽지 않도록 null을 캐시해 이후 호출을 빠르게 통과시킵니다.
 function loadSnapshot() {
   if (cachedSnapshot !== undefined) return cachedSnapshot;
   if (!existsSync(snapshotPath)) {
@@ -82,10 +84,14 @@ function loadSnapshot() {
   return cachedSnapshot;
 }
 
+// 원본 행에는 중간값, 평균, 최소, 최대가 모두 있을 수도 있고 일부만 있을 수도 있습니다.
+// 예측 기준값에는 대표성이 가장 좋은 중간값을 우선 쓰고, 없으면 평균/최소/최대 순서로 대체합니다.
 function priceValue(row: PriceRow) {
   return row.midPrice ?? row.avgPrice ?? row.minPrice ?? row.maxPrice ?? null;
 }
 
+// 여러 지역 가격 중 대표값을 고를 때 쓰는 단순 중앙값 계산입니다.
+// 0이나 비정상 숫자는 공개 데이터 누락값으로 보고 제외합니다.
 function median(values: number[]) {
   const sorted = values
     .filter((value) => Number.isFinite(value) && value > 0)
@@ -94,10 +100,14 @@ function median(values: number[]) {
   return sorted[Math.floor(sorted.length / 2)];
 }
 
+// 스냅샷의 itemKey를 사용자가 이해할 수 있는 진료 항목 라벨로 바꿉니다.
+// 항목 메타데이터가 누락된 경우에는 디버깅이 가능하도록 원래 key를 그대로 반환합니다.
 function itemLabel(snapshot: ClinicFeeSnapshot, itemKey: string) {
   return snapshot.items.find((item) => item.key === itemKey)?.label ?? itemKey;
 }
 
+// 특정 진료 항목의 기준 가격을 전국값, 시도 중앙값, 시군구 중앙값 순서로 찾습니다.
+// 더 넓은 범위의 값이 있으면 지역 편차보다 안정적인 기준으로 보고 우선 사용합니다.
 function referenceFor(
   snapshot: ClinicFeeSnapshot,
   itemKey: string,
@@ -146,6 +156,8 @@ function referenceFor(
   return null;
 }
 
+// 반려견 체중을 공개 진료비 사이트의 체중대 코드로 변환합니다.
+// 사이트가 5kg, 10kg, 20kg 구간을 쓰므로 예측 엔진도 같은 기준으로 매핑합니다.
 function dogWeightBracket(weightKg: number): {
   bracket: 5 | 10 | 20;
   animalTypeCode: "ANITY00006" | "ANITY00007" | "ANITY00008";
@@ -155,6 +167,8 @@ function dogWeightBracket(weightKg: number): {
   return { bracket: 20, animalTypeCode: "ANITY00008" };
 }
 
+// 선택된 진료 항목 가격을 연간/이벤트 기준 비용으로 합산합니다.
+// missing 배열은 호출부에서 별도로 채우므로 이 함수는 값이 있는 항목만 더하는 역할에 집중합니다.
 function sumPrices(
   refs: readonly (PriceReference | null)[],
   missing: string[],
@@ -166,6 +180,8 @@ function sumPrices(
   }, 0);
 }
 
+// 기대했던 항목 중 가격 기준을 찾지 못한 key를 missing 목록에 기록합니다.
+// 예측 결과 설명에서 어떤 공개 데이터가 빠졌는지 확인할 수 있게 하는 진단용 정보입니다.
 function addMissing(
   missing: string[],
   itemKeys: readonly string[],
@@ -176,6 +192,8 @@ function addMissing(
   });
 }
 
+// 스냅샷 파일이 없거나 읽을 수 없을 때 반환하는 안전한 빈 모델입니다.
+// 비용 예측은 계속 실행하되 공개 진료비 앵커가 없다는 사실을 available=false로 노출합니다.
 function unavailableModel(weightKg: number): ClinicFeeModel {
   const weight = dogWeightBracket(weightKg);
   return {
@@ -201,6 +219,8 @@ function unavailableModel(weightKg: number): ClinicFeeModel {
   };
 }
 
+// 공개 진료비 스냅샷을 비용 예측 엔진의 월간 예방관리비와 돌발진료 예비비 기준으로 변환합니다.
+// 체중대별 진찰/예방접종/예방약/검사/처치 항목을 골라 설명 가능한 앵커값을 만듭니다.
 export function buildClinicFeeModel(weightKg: number): ClinicFeeModel {
   const snapshot = loadSnapshot();
   if (!snapshot) return unavailableModel(weightKg);
@@ -210,6 +230,8 @@ export function buildClinicFeeModel(weightKg: number): ClinicFeeModel {
   const missing: string[] = [];
   const refs: PriceReference[] = [];
 
+  // 동일한 항목을 여러 비용 묶음에서 참조하더라도 선택 가격 목록에는 한 번씩 축적합니다.
+  // 누락 여부는 아래 addMissing에서 항목 그룹별로 따로 계산합니다.
   const lookup = (itemKey: string) => {
     const ref = referenceFor(snapshot, itemKey);
     if (ref) refs.push(ref);

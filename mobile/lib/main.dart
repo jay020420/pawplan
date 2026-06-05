@@ -62,6 +62,7 @@ const _bowelTypeLabels = {
   'unknown': '미확인',
 };
 
+/// 배변 상태 코드에 맞춰 건강 탭 배지와 차트에서 사용할 색상을 선택합니다.
 Color _bowelTypeColor(String? type) {
   return switch (type) {
     'blood' => _danger,
@@ -72,10 +73,13 @@ Color _bowelTypeColor(String? type) {
   };
 }
 
+/// 앱 루트가 부팅, 인증, 온보딩, 실제 셸 중 어떤 화면을 보여줄지 나타냅니다.
 enum _RootPhase { booting, auth, onboarding, shell }
 
+/// 하단 내비게이션에서 선택 가능한 주요 대시보드 탭을 정의합니다.
 enum _DashboardTab { today, records, health, reports }
 
+/// Flutter 바인딩과 로컬 알림 서비스를 초기화한 뒤 PawPlan 앱을 실행합니다.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final notifications = LocalNotificationService();
@@ -89,6 +93,7 @@ Future<void> main() async {
   );
 }
 
+/// 전역 테마와 루트 의존성을 구성하는 최상위 MaterialApp 위젯입니다.
 class PawPlanApp extends StatelessWidget {
   const PawPlanApp({
     super.key,
@@ -103,6 +108,7 @@ class PawPlanApp extends StatelessWidget {
   final LocalNotificationService? _notifications;
   final SessionStore? _sessionStore;
 
+  /// Paw Plan App 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final scheme =
@@ -158,6 +164,7 @@ class PawPlanApp extends StatelessWidget {
   }
 }
 
+/// 세션 복원, 반려동물 선택, 탭 전환 등 앱의 최상위 상태를 소유합니다.
 class _PawPlanRoot extends StatefulWidget {
   const _PawPlanRoot({
     required this.apiClient,
@@ -173,6 +180,7 @@ class _PawPlanRoot extends StatefulWidget {
   State<_PawPlanRoot> createState() => _PawPlanRootState();
 }
 
+/// 반려견과 고양이 데이터를 모두 관리하며 화면 콜백을 API 호출로 연결합니다.
 class _PawPlanRootState extends State<_PawPlanRoot> {
   _RootPhase _phase = _RootPhase.booting;
   _DashboardTab _tab = _DashboardTab.today;
@@ -241,6 +249,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     _bootstrap();
   }
 
+  /// 저장된 세션 토큰을 복원하고 사용자 상태에 따라 첫 화면 단계를 결정합니다.
   Future<void> _bootstrap() async {
     final token = await widget.sessionStore.readToken();
     if (token == null || token.isEmpty) {
@@ -261,6 +270,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     }
   }
 
+  /// Function 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<T> _runBusy<T>(Future<T> Function() action) async {
     if (mounted) {
       setState(() {
@@ -287,6 +297,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     }
   }
 
+  /// Function 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<T?> _safeLoad<T>(Future<T> Function() load) async {
     try {
       return await load();
@@ -295,6 +306,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     }
   }
 
+  /// 반려견 목록을 가져오고 선택값이 없으면 첫 반려견을 기본 선택합니다.
   Future<void> _loadDogs({bool refreshDashboard = false}) async {
     final dogs = await widget.apiClient.dogs();
     final prevId = _selectedDogId;
@@ -311,6 +323,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     if (refreshDashboard && nextId != null) await _loadDashboard();
   }
 
+  /// 반려견과 고양이 목록을 함께 불러와 활성 반려동물 선택 상태를 정리합니다.
   Future<void> _loadAllPets({bool refreshDashboard = false}) async {
     final results = await Future.wait<List<JsonMap>>([
       widget.apiClient.dogs(),
@@ -364,6 +377,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     setState(() => _phase = _RootPhase.shell);
   }
 
+  /// 고양이 선택이 사라졌을 때 고양이 대시보드 관련 캐시를 비웁니다.
   void _clearCatDashboardData() {
     _catDashboard = null;
     _catForecast = null;
@@ -380,6 +394,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     _catExpenseStats = null;
   }
 
+  /// 반려견 선택이 사라졌을 때 반려견 대시보드 관련 캐시를 비웁니다.
   void _clearDashboardData() {
     _dashboard = null;
     _forecast = null;
@@ -396,6 +411,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     _expenseStats = null;
   }
 
+  /// 선택된 반려견의 대시보드, 기록, 리포트 데이터를 한 번에 갱신합니다.
   Future<void> _loadDashboard() async {
     final dogId = _selectedDogId;
     if (dogId == null) return;
@@ -459,6 +475,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     await widget.notifications.syncCareReminders(_schedules);
   }
 
+  /// 선택된 고양이의 대시보드, 기록, 리포트 데이터를 한 번에 갱신합니다.
   Future<void> _loadCatDashboard() async {
     final catId = _selectedCatId;
     if (catId == null) return;
@@ -520,6 +537,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 반려동물 유형에 맞춰 화면 전체 데이터를 다시 불러옵니다.
   Future<void> _refreshShell() async {
     if (_activePetType == 'cat') {
       await _runBusy(_loadCatDashboard);
@@ -528,6 +546,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     }
   }
 
+  /// 세션 저장소와 API 토큰을 비운 뒤 인증 화면으로 되돌립니다.
   Future<void> _logout() async {
     widget.apiClient.clearSession();
     await widget.sessionStore.clear();
@@ -544,6 +563,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 인증 요청 후 세션 토큰을 저장하고 반려동물 목록을 다시 불러옵니다.
   Future<void> _login(String email, String password) async {
     await _runBusy(() async {
       await widget.apiClient.login(email: email, password: password);
@@ -555,6 +575,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 회원가입 후 받은 세션으로 앱을 시작할 수 있게 세션 저장소를 갱신합니다.
   Future<void> _register(String email, String password, String name) async {
     await _runBusy(() async {
       await widget.apiClient.register(
@@ -571,6 +592,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 온보딩 폼 값을 반려견 또는 고양이 등록 API로 보내고 셸 화면으로 진입합니다.
   Future<void> _submitOnboarding({
     required String petType,
     required JsonMap petData,
@@ -597,6 +619,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateDog(JsonMap payload, {Uint8List? avatarBytes}) async {
     final dogId = _selectedDogId;
     if (dogId == null) return;
@@ -606,6 +629,47 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 기존 계정에 새 강아지를 추가 등록하고 기본 일정과 비용 예측을 함께 생성합니다.
+  Future<void> _createDog(JsonMap payload, {Uint8List? avatarBytes}) async {
+    await _runBusy(() async {
+      final baseDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final result = await widget.apiClient.onboardDog({
+        'dog': payload,
+        'conditions': const [],
+        'baseDate': baseDate,
+      });
+      final createdDogId = _asInt(result['dogId']);
+      if (mounted) {
+        setState(() {
+          _activePetType = 'dog';
+          if (createdDogId != null) _selectedDogId = createdDogId;
+        });
+      }
+      await _loadAllPets(refreshDashboard: true);
+    });
+  }
+
+  /// 기존 계정에 새 고양이를 추가 등록하고 기본 일정과 비용 예측을 함께 생성합니다.
+  Future<void> _createCat(JsonMap payload, {Uint8List? avatarBytes}) async {
+    await _runBusy(() async {
+      final baseDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final result = await widget.apiClient.onboardCat({
+        'cat': payload,
+        'conditions': const [],
+        'baseDate': baseDate,
+      });
+      final createdCatId = _asInt(result['catId']);
+      if (mounted) {
+        setState(() {
+          _activePetType = 'cat';
+          if (createdCatId != null) _selectedCatId = createdCatId;
+        });
+      }
+      await _loadAllPets(refreshDashboard: true);
+    });
+  }
+
+  /// 현재 선택된 고양이의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateCat(JsonMap payload, {Uint8List? avatarBytes}) async {
     final catId = _selectedCatId;
     if (catId == null) return;
@@ -626,6 +690,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createSchedule({
     required String scheduleType,
     required String title,
@@ -652,6 +717,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateSchedule({
     required int scheduleId,
     required String scheduleType,
@@ -679,6 +745,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// skip Schedule 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<void> _skipSchedule(int scheduleId) async {
     await _runBusy(() async {
       await widget.apiClient.skipSchedule(scheduleId);
@@ -686,6 +753,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// complete Schedule 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<void> _completeSchedule(int scheduleId) async {
     await _runBusy(() async {
       await widget.apiClient.completeSchedule(scheduleId);
@@ -693,6 +761,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createHealthLog({
     required String logType,
     required String title,
@@ -718,6 +787,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateHealthLog({
     required int logId,
     required String logType,
@@ -742,6 +812,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteHealthLog(int logId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteHealthLog(logId);
@@ -749,6 +820,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createBowelLog(String bowelType) async {
     final dogId = _selectedDogId;
     if (dogId == null) return;
@@ -765,6 +837,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createExpense({
     required String category,
     required num amount,
@@ -789,6 +862,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateExpense({
     required int expenseId,
     required String category,
@@ -812,6 +886,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteExpense(int expenseId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteExpense(expenseId);
@@ -819,6 +894,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createMedicalVisit({
     required String hospitalName,
     required String symptoms,
@@ -851,6 +927,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateMedicalVisit({
     required int visitId,
     required String hospitalName,
@@ -880,6 +957,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteMedicalVisit(int visitId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteMedicalVisit(visitId);
@@ -887,6 +965,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createCondition({
     required String conditionType,
     required String conditionName,
@@ -911,6 +990,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateCondition({
     required int conditionId,
     required String conditionType,
@@ -934,6 +1014,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteCondition(int conditionId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteCondition(conditionId);
@@ -941,6 +1022,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createMedication({
     required String medicationName,
     required String dosage,
@@ -969,6 +1051,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateMedication({
     required int medicationId,
     required String medicationName,
@@ -996,6 +1079,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 반려견의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteMedication(int medicationId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteMedication(medicationId);
@@ -1003,6 +1087,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 반려견 비용 예측을 재계산하고 리포트 탭에 최신 결과를 반영합니다.
   Future<void> _recalculateForecast() async {
     final dogId = _selectedDogId;
     if (dogId == null) return;
@@ -1012,6 +1097,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 반려견 병원 방문 리포트를 생성한 뒤 최신 리포트와 이력을 갱신합니다.
   Future<void> _generateReport() async {
     final dogId = _selectedDogId;
     if (dogId == null) return;
@@ -1051,6 +1137,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateCatSchedule({
     required int scheduleId,
     required String scheduleType,
@@ -1078,6 +1165,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// skip Cat Schedule 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<void> _skipCatSchedule(int scheduleId) async {
     await _runBusy(() async {
       await widget.apiClient.skipCatSchedule(scheduleId);
@@ -1085,6 +1173,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// complete Cat Schedule 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<void> _completeCatSchedule(int scheduleId) async {
     await _runBusy(() async {
       await widget.apiClient.completeCatSchedule(scheduleId);
@@ -1092,6 +1181,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createCatHealthLog({
     required String logType,
     required String title,
@@ -1117,6 +1207,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateCatHealthLog({
     required int logId,
     required String logType,
@@ -1141,6 +1232,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteCatHealthLog(int logId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteCatHealthLog(logId);
@@ -1148,6 +1240,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createCatBowelLog(String bowelType) async {
     final catId = _selectedCatId;
     if (catId == null) return;
@@ -1164,6 +1257,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createCatExpense({
     required String category,
     required num amount,
@@ -1188,6 +1282,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateCatExpense({
     required int expenseId,
     required String category,
@@ -1211,6 +1306,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteCatExpense(int expenseId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteCatExpense(expenseId);
@@ -1218,6 +1314,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createCatMedicalVisit({
     required String hospitalName,
     required String symptoms,
@@ -1250,6 +1347,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateCatMedicalVisit({
     required int visitId,
     required String hospitalName,
@@ -1279,6 +1377,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteCatMedicalVisit(int visitId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteCatMedicalVisit(visitId);
@@ -1286,6 +1385,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createCatCondition({
     required String conditionType,
     required String conditionName,
@@ -1310,6 +1410,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateCatCondition({
     required int conditionId,
     required String conditionType,
@@ -1333,6 +1434,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteCatCondition(int conditionId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteCatCondition(conditionId);
@@ -1340,6 +1442,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 새 기록을 서버에 저장하고 관련 대시보드 데이터를 갱신합니다.
   Future<void> _createCatMedication({
     required String medicationName,
     required String dosage,
@@ -1368,6 +1471,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기존 기록을 수정한 뒤 화면 목록과 요약 값을 다시 불러옵니다.
   Future<void> _updateCatMedication({
     required int medicationId,
     required String medicationName,
@@ -1395,6 +1499,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 현재 선택된 고양이의 기록을 삭제하고 화면 상태를 최신 서버 상태로 맞춥니다.
   Future<void> _deleteCatMedication(int medicationId) async {
     await _runBusy(() async {
       await widget.apiClient.deleteCatMedication(medicationId);
@@ -1402,6 +1507,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 고양이 비용 예측을 재계산하고 리포트 탭에 최신 결과를 반영합니다.
   Future<void> _recalculateCatForecast() async {
     final catId = _selectedCatId;
     if (catId == null) return;
@@ -1411,6 +1517,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  /// 고양이 병원 방문 리포트를 생성한 뒤 최신 리포트와 이력을 갱신합니다.
   Future<void> _generateCatReport() async {
     final catId = _selectedCatId;
     if (catId == null) return;
@@ -1424,13 +1531,74 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
 
   // ── Per-pet-type editor openers ──────────────────────────────────────────
 
+  Future<void> _openAddDogEditor() async {
+    final defaultBirthDate = DateFormat(
+      'yyyy-MM-dd',
+    ).format(DateTime.now().subtract(const Duration(days: 365 * 3)));
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _DogEditorScreen(
+          dog: {
+            'name': '',
+            'breed': '',
+            'birthDate': defaultBirthDate,
+            'sex': 'female',
+            'neutered': true,
+            'currentWeightKg': null,
+            'targetWeightKg': null,
+            'activityLevel': 'medium',
+            'insuranceStatus': 'none',
+            'notes': '',
+          },
+          title: '강아지 추가',
+          submitLabel: '추가하기',
+          onSave: _createDog,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAddCatEditor() async {
+    final defaultBirthDate = DateFormat(
+      'yyyy-MM-dd',
+    ).format(DateTime.now().subtract(const Duration(days: 365 * 3)));
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _DogEditorScreen(
+          dog: {
+            'name': '',
+            'breed': '',
+            'birthDate': defaultBirthDate,
+            'sex': 'female',
+            'neutered': true,
+            'currentWeightKg': null,
+            'targetWeightKg': null,
+            'activityLevel': 'medium',
+            'insuranceStatus': 'none',
+            'notes': '',
+          },
+          title: '고양이 추가',
+          submitLabel: '추가하기',
+          breedLabel: '품종',
+          onSave: _createCat,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openCurrentPetEditor() async {
     if (_activePetType == 'cat') {
       final cat = _selectedCat;
       if (cat == null) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => _DogEditorScreen(dog: cat, onSave: _updateCat),
+          builder: (_) => _DogEditorScreen(
+            dog: cat,
+            title: '프로필 수정',
+            submitLabel: '저장',
+            breedLabel: '품종',
+            onSave: _updateCat,
+          ),
         ),
       );
     } else {
@@ -1438,6 +1606,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     }
   }
 
+  /// 현재 반려동물 유형에 맞는 케어 일정 에디터를 열고 저장 콜백을 연결합니다.
   Future<void> _openCurrentPetScheduleEditor({JsonMap? existing}) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -1455,6 +1624,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     );
   }
 
+  /// 현재 반려동물 유형에 맞는 건강 로그 에디터를 열고 저장 콜백을 연결합니다.
   Future<void> _openCurrentPetHealthLogEditor({JsonMap? existing}) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -1471,6 +1641,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     );
   }
 
+  /// 현재 반려동물 유형에 맞는 지출 에디터를 열고 저장 콜백을 연결합니다.
   Future<void> _openCurrentPetExpenseEditor({JsonMap? existing}) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -1487,6 +1658,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     );
   }
 
+  /// 현재 반려동물 유형에 맞는 병원 방문 에디터를 열고 저장 콜백을 연결합니다.
   Future<void> _openCurrentPetMedicalVisitEditor({JsonMap? existing}) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -1503,6 +1675,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     );
   }
 
+  /// 현재 반려동물 유형에 맞는 질환 에디터 시트를 열고 저장 콜백을 연결합니다.
   Future<void> _openCurrentPetConditionEditor({JsonMap? existing}) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -1520,6 +1693,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     );
   }
 
+  /// 현재 반려동물 유형에 맞는 복약 에디터 시트를 열고 저장 콜백을 연결합니다.
   Future<void> _openCurrentPetMedicationEditor({JsonMap? existing}) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -1544,11 +1718,17 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     if (dog == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => _DogEditorScreen(dog: dog, onSave: _updateDog),
+        builder: (_) => _DogEditorScreen(
+          dog: dog,
+          title: '프로필 수정',
+          submitLabel: '저장',
+          onSave: _updateDog,
+        ),
       ),
     );
   }
 
+  /// Paw Plan Root State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return switch (_phase) {
@@ -1572,6 +1752,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     };
   }
 
+  /// build Shell 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Widget _buildShell() {
     final isCat = _activePetType == 'cat';
     final petProfile = isCat ? _selectedCat : _selectedDog;
@@ -1695,9 +1876,37 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
           PopupMenuButton<String>(
             key: const ValueKey('app-settings-menu'),
             onSelected: (value) {
+              if (value == 'add_dog') {
+                _openAddDogEditor();
+                return;
+              }
+              if (value == 'add_cat') {
+                _openAddCatEditor();
+                return;
+              }
               if (value == 'logout') _logout();
             },
             itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'add_dog',
+                child: Row(
+                  children: [
+                    Icon(Icons.add_circle_outline_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('강아지 추가'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'add_cat',
+                child: Row(
+                  children: [
+                    Icon(Icons.add_circle_outline_rounded, size: 20),
+                    SizedBox(width: 12),
+                    Text('고양이 추가'),
+                  ],
+                ),
+              ),
               PopupMenuItem(
                 value: 'logout',
                 child: Row(
@@ -1845,6 +2054,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
   }
 }
 
+/// 로그인과 회원가입을 한 화면에서 전환해 처리하는 인증 화면입니다.
 class _AuthScreen extends StatefulWidget {
   const _AuthScreen({
     required this.busy,
@@ -1863,12 +2073,14 @@ class _AuthScreen extends StatefulWidget {
   State<_AuthScreen> createState() => _AuthScreenState();
 }
 
+/// 인증 입력 컨트롤러와 제출 상태를 관리합니다.
 class _AuthScreenState extends State<_AuthScreen> {
   final _email = TextEditingController(text: 'demo@pawplan.kr');
   final _password = TextEditingController(text: 'password123');
   final _name = TextEditingController();
   bool _registerMode = false;
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _email.dispose();
@@ -1877,6 +2089,7 @@ class _AuthScreenState extends State<_AuthScreen> {
     super.dispose();
   }
 
+  /// submit 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<void> _submit() async {
     try {
       if (_registerMode) {
@@ -1896,6 +2109,7 @@ class _AuthScreenState extends State<_AuthScreen> {
     }
   }
 
+  /// Auth Screen State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -2040,6 +2254,7 @@ class _AuthScreenState extends State<_AuthScreen> {
   }
 }
 
+/// 첫 반려견 또는 고양이 프로필을 입력받는 온보딩 화면입니다.
 class _OnboardingScreen extends StatefulWidget {
   const _OnboardingScreen({
     required this.busy,
@@ -2064,6 +2279,7 @@ class _OnboardingScreen extends StatefulWidget {
   State<_OnboardingScreen> createState() => _OnboardingScreenState();
 }
 
+/// 온보딩 폼의 반려동물 유형, 생일, 체중 입력 상태를 관리합니다.
 class _OnboardingScreenState extends State<_OnboardingScreen> {
   String _petType = 'dog';
   final _name = TextEditingController();
@@ -2073,6 +2289,7 @@ class _OnboardingScreenState extends State<_OnboardingScreen> {
   );
   final _currentWeight = TextEditingController();
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _name.dispose();
@@ -2082,6 +2299,7 @@ class _OnboardingScreenState extends State<_OnboardingScreen> {
     super.dispose();
   }
 
+  /// 날짜 선택기나 파일 선택기처럼 별도 UI에서 사용자가 고른 값을 폼 상태에 반영합니다.
   Future<void> _pickBirthDate() async {
     final picked = await showDatePicker(
       context: context,
@@ -2095,6 +2313,7 @@ class _OnboardingScreenState extends State<_OnboardingScreen> {
     });
   }
 
+  /// submit 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<void> _submit() async {
     try {
       await widget.onSubmit(
@@ -2121,6 +2340,7 @@ class _OnboardingScreenState extends State<_OnboardingScreen> {
     }
   }
 
+  /// Onboarding Screen State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final isCat = _petType == 'cat';
@@ -2229,6 +2449,7 @@ class _OnboardingScreenState extends State<_OnboardingScreen> {
   }
 }
 
+/// 오늘 할 일, 보호자 협업, 빠른 기록 진입을 보여주는 메인 탭입니다.
 class _TodayTab extends StatelessWidget {
   const _TodayTab({
     required this.dog,
@@ -2266,6 +2487,7 @@ class _TodayTab extends StatelessWidget {
   final Future<void> Function() onCreateExpense;
   final Future<void> Function() onCreateMedicalVisit;
 
+  /// Today Tab 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final todaySchedules =
@@ -2398,6 +2620,7 @@ class _TodayTab extends StatelessWidget {
   }
 }
 
+/// 건강 로그, 지출, 병원 방문 기록을 한곳에서 조회하고 편집하는 탭입니다.
 class _RecordsTab extends StatelessWidget {
   const _RecordsTab({
     required this.healthLogs,
@@ -2427,6 +2650,7 @@ class _RecordsTab extends StatelessWidget {
   final Future<void> Function(JsonMap item) onEditVisit;
   final Future<void> Function(int id) onDeleteVisit;
 
+  /// Records Tab 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _ScrollableTab(
@@ -2536,6 +2760,7 @@ class _RecordsTab extends StatelessWidget {
   }
 }
 
+/// 체중 그래프, 배변 기록, 질환과 복약 현황을 보여주는 건강 탭입니다.
 class _HealthTab extends StatelessWidget {
   const _HealthTab({
     required this.conditions,
@@ -2569,6 +2794,7 @@ class _HealthTab extends StatelessWidget {
   final Future<void> Function(String bowelType) onCreateBowelLog;
   final Future<void> Function(int id) onDeleteBowelLog;
 
+  /// 배변 상태 빠른 입력 바텀시트를 열어 선택 즉시 건강 로그를 생성합니다.
   void _openBowelSheet(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
@@ -2584,6 +2810,7 @@ class _HealthTab extends StatelessWidget {
     );
   }
 
+  /// Health Tab 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final bowelLogs =
@@ -2799,9 +3026,11 @@ class _WeightGraph extends StatefulWidget {
   State<_WeightGraph> createState() => _WeightGraphState();
 }
 
+/// 체중 그래프의 조회 기간 필터와 표시할 포인트를 계산합니다.
 class _WeightGraphState extends State<_WeightGraph> {
   int _rangeDays = 30;
 
+  /// 선택된 기간 안에 들어오는 체중 포인트만 날짜순으로 정렬합니다.
   List<MapEntry<DateTime, double>> _filteredPoints() {
     final now = DateTime.now();
     final cutoff = DateTime(
@@ -2824,6 +3053,7 @@ class _WeightGraphState extends State<_WeightGraph> {
       ..sort((a, b) => a.key.compareTo(b.key));
   }
 
+  /// Weight Graph State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final points = _filteredPoints();
@@ -2895,6 +3125,7 @@ class _WeightGraphState extends State<_WeightGraph> {
   }
 }
 
+/// 체중 포인트와 선형 그래프를 Canvas에 직접 렌더링합니다.
 class _WeightChartPainter extends CustomPainter {
   const _WeightChartPainter({required this.points, this.targetKg});
 
@@ -2906,6 +3137,7 @@ class _WeightChartPainter extends CustomPainter {
   static const _topPad = 12.0;
   static const _bottomPad = 20.0;
 
+  /// 차트나 커스텀 그래픽을 캔버스 좌표계에 맞춰 직접 그립니다.
   @override
   void paint(Canvas canvas, Size size) {
     if (points.isEmpty) return;
@@ -2926,11 +3158,13 @@ class _WeightChartPainter extends CustomPainter {
     final endMs = points.last.key.millisecondsSinceEpoch.toDouble();
     final xRange = (endMs - startMs).clamp(1.0, double.infinity);
 
+    /// 날짜 값을 그래프의 가로 좌표로 환산합니다.
     double toX(DateTime d) {
       if (points.length == 1) return _leftPad + chartW / 2;
       return _leftPad + (d.millisecondsSinceEpoch - startMs) / xRange * chartW;
     }
 
+    /// 체중 값을 그래프의 세로 좌표로 환산합니다.
     double toY(double val) {
       return _topPad + chartH - (val - yMin) / yRange * chartH;
     }
@@ -3003,6 +3237,7 @@ class _WeightChartPainter extends CustomPainter {
     }
   }
 
+  /// 차트 입력 데이터가 바뀌었을 때만 다시 그리도록 이전 painter와 비교합니다.
   @override
   bool shouldRepaint(_WeightChartPainter old) =>
       old.points != points || old.targetKg != targetKg;
@@ -3015,6 +3250,7 @@ class _ExpenseStatsSection extends StatelessWidget {
 
   final JsonMap stats;
 
+  /// Expense Stats Section 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final today = _asNum(stats['today']) ?? 0;
@@ -3122,12 +3358,14 @@ class _ExpenseStatsSection extends StatelessWidget {
   }
 }
 
+/// 지출 통계 카드 안에서 하나의 금액 지표를 표시합니다.
 class _ExpenseStatCell extends StatelessWidget {
   const _ExpenseStatCell({required this.label, required this.value});
 
   final String label;
   final String value;
 
+  /// Expense Stat Cell 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -3144,11 +3382,13 @@ class _ExpenseStatCell extends StatelessWidget {
   }
 }
 
+/// 월별 지출 금액을 비교 가능한 막대 차트로 표현합니다.
 class _MonthlyBarChart extends StatelessWidget {
   const _MonthlyBarChart({required this.months});
 
   final List<JsonMap> months;
 
+  /// Monthly Bar Chart 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final amounts = months
@@ -3205,6 +3445,7 @@ class _BowelTypeSheet extends StatelessWidget {
 
   final void Function(String type) onSelect;
 
+  /// Bowel Type Sheet 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -3290,6 +3531,7 @@ class _ReportsTab extends StatelessWidget {
   final Future<void> Function() onRecalculate;
   final Future<void> Function() onGenerate;
 
+  /// Reports Tab 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final basic = forecast?['basic'] as JsonMap?;
@@ -3475,22 +3717,34 @@ class _ReportsTab extends StatelessWidget {
   }
 }
 
+/// 반려견 프로필을 생성하거나 수정하는 전체 화면 에디터입니다.
 class _DogEditorScreen extends StatefulWidget {
-  const _DogEditorScreen({required this.dog, required this.onSave});
+  const _DogEditorScreen({
+    required this.dog,
+    required this.onSave,
+    this.title = '프로필 수정',
+    this.submitLabel = '저장',
+    this.breedLabel = '견종',
+  });
 
   final JsonMap dog;
   final Future<void> Function(JsonMap payload, {Uint8List? avatarBytes}) onSave;
+  final String title;
+  final String submitLabel;
+  final String breedLabel;
 
   @override
   State<_DogEditorScreen> createState() => _DogEditorScreenState();
 }
 
+/// 반려견 프로필 폼 컨트롤러와 저장 콜백을 관리합니다.
 class _DogEditorScreenState extends State<_DogEditorScreen> {
   late final TextEditingController _name;
   late final TextEditingController _currentWeight;
   late final TextEditingController _breed;
   late final TextEditingController _notes;
 
+  /// 위젯이 처음 생성될 때 기존 데이터와 입력 컨트롤러의 초기값을 채웁니다.
   @override
   void initState() {
     super.initState();
@@ -3502,6 +3756,7 @@ class _DogEditorScreenState extends State<_DogEditorScreen> {
     _notes = TextEditingController(text: widget.dog['notes'] as String? ?? '');
   }
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _name.dispose();
@@ -3511,6 +3766,7 @@ class _DogEditorScreenState extends State<_DogEditorScreen> {
     super.dispose();
   }
 
+  /// 편집 폼의 입력값을 검증한 뒤 생성 또는 수정 콜백으로 전달합니다.
   Future<void> _save() async {
     try {
       await widget.onSave({
@@ -3537,10 +3793,11 @@ class _DogEditorScreenState extends State<_DogEditorScreen> {
     }
   }
 
+  /// Dog Editor Screen State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _EditorScaffold(
-      title: '프로필 수정',
+      title: widget.title,
       child: Column(
         children: [
           TextField(
@@ -3558,7 +3815,7 @@ class _DogEditorScreenState extends State<_DogEditorScreen> {
           const SizedBox(height: 14),
           TextField(
             controller: _breed,
-            decoration: const InputDecoration(labelText: '견종'),
+            decoration: InputDecoration(labelText: widget.breedLabel),
           ),
           const SizedBox(height: 14),
           TextField(
@@ -3573,7 +3830,7 @@ class _DogEditorScreenState extends State<_DogEditorScreen> {
               key: const ValueKey('dog-editor-save'),
               onPressed: _save,
               style: _primaryButtonStyle(),
-              child: const Text('저장'),
+              child: Text(widget.submitLabel),
             ),
           ),
         ],
@@ -3582,6 +3839,7 @@ class _DogEditorScreenState extends State<_DogEditorScreen> {
   }
 }
 
+/// 케어 일정의 유형, 날짜, 반복, 알림, 담당자를 입력받는 에디터입니다.
 class _ScheduleEditorScreen extends StatefulWidget {
   const _ScheduleEditorScreen({
     required this.existing,
@@ -3619,6 +3877,7 @@ class _ScheduleEditorScreen extends StatefulWidget {
   State<_ScheduleEditorScreen> createState() => _ScheduleEditorScreenState();
 }
 
+/// 케어 일정 폼 상태를 초기화하고 저장 시 API 요청 payload로 변환합니다.
 class _ScheduleEditorScreenState extends State<_ScheduleEditorScreen> {
   late final TextEditingController _title;
   late final TextEditingController _description;
@@ -3629,6 +3888,7 @@ class _ScheduleEditorScreenState extends State<_ScheduleEditorScreen> {
   int? _assignedToUserId;
   bool _reminderEnabled = true;
 
+  /// 위젯이 처음 생성될 때 기존 데이터와 입력 컨트롤러의 초기값을 채웁니다.
   @override
   void initState() {
     super.initState();
@@ -3660,6 +3920,7 @@ class _ScheduleEditorScreenState extends State<_ScheduleEditorScreen> {
     _reminderEnabled = widget.existing?['reminderEnabled'] != false;
   }
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _title.dispose();
@@ -3669,6 +3930,7 @@ class _ScheduleEditorScreenState extends State<_ScheduleEditorScreen> {
     super.dispose();
   }
 
+  /// 날짜 선택기나 파일 선택기처럼 별도 UI에서 사용자가 고른 값을 폼 상태에 반영합니다.
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
@@ -3682,6 +3944,7 @@ class _ScheduleEditorScreenState extends State<_ScheduleEditorScreen> {
     });
   }
 
+  /// 편집 폼의 입력값을 검증한 뒤 생성 또는 수정 콜백으로 전달합니다.
   Future<void> _save() async {
     try {
       final repeatCycleDays = int.tryParse(_repeatCycleDays.text.trim());
@@ -3721,6 +3984,7 @@ class _ScheduleEditorScreenState extends State<_ScheduleEditorScreen> {
     }
   }
 
+  /// Schedule Editor Screen State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _EditorScaffold(
@@ -3832,6 +4096,7 @@ class _ScheduleEditorScreenState extends State<_ScheduleEditorScreen> {
   }
 }
 
+/// 체중, 증상, 배변 등 건강 로그를 생성하거나 수정하는 에디터입니다.
 class _HealthLogEditorScreen extends StatefulWidget {
   const _HealthLogEditorScreen({
     required this.existing,
@@ -3864,12 +4129,14 @@ class _HealthLogEditorScreen extends StatefulWidget {
   State<_HealthLogEditorScreen> createState() => _HealthLogEditorScreenState();
 }
 
+/// 건강 로그 입력값과 민감 기록 토글 상태를 관리합니다.
 class _HealthLogEditorScreenState extends State<_HealthLogEditorScreen> {
   late final TextEditingController _title;
   late final TextEditingController _value;
   late final TextEditingController _memo;
   bool _isSensitive = false;
 
+  /// 위젯이 처음 생성될 때 기존 데이터와 입력 컨트롤러의 초기값을 채웁니다.
   @override
   void initState() {
     super.initState();
@@ -3887,6 +4154,7 @@ class _HealthLogEditorScreenState extends State<_HealthLogEditorScreen> {
         (widget.existing?['collaboration'] as JsonMap?)?['isSensitive'] == true;
   }
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _title.dispose();
@@ -3895,6 +4163,7 @@ class _HealthLogEditorScreenState extends State<_HealthLogEditorScreen> {
     super.dispose();
   }
 
+  /// 편집 폼의 입력값을 검증한 뒤 생성 또는 수정 콜백으로 전달합니다.
   Future<void> _save() async {
     try {
       if (widget.existing == null) {
@@ -3935,6 +4204,7 @@ class _HealthLogEditorScreenState extends State<_HealthLogEditorScreen> {
     }
   }
 
+  /// Health Log Editor Screen State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _EditorScaffold(
@@ -3981,6 +4251,7 @@ class _HealthLogEditorScreenState extends State<_HealthLogEditorScreen> {
   }
 }
 
+/// 지출 금액, 카테고리, 결제처, 메모를 입력받는 에디터입니다.
 class _ExpenseEditorScreen extends StatefulWidget {
   const _ExpenseEditorScreen({
     required this.existing,
@@ -4013,6 +4284,7 @@ class _ExpenseEditorScreen extends StatefulWidget {
   State<_ExpenseEditorScreen> createState() => _ExpenseEditorScreenState();
 }
 
+/// 지출 폼을 검증하고 서버에 전달할 payload를 구성합니다.
 class _ExpenseEditorScreenState extends State<_ExpenseEditorScreen> {
   late final TextEditingController _amount;
   late final TextEditingController _vendor;
@@ -4020,6 +4292,7 @@ class _ExpenseEditorScreenState extends State<_ExpenseEditorScreen> {
   late String _category;
   bool _isSensitive = false;
 
+  /// 위젯이 처음 생성될 때 기존 데이터와 입력 컨트롤러의 초기값을 채웁니다.
   @override
   void initState() {
     super.initState();
@@ -4043,6 +4316,7 @@ class _ExpenseEditorScreenState extends State<_ExpenseEditorScreen> {
         (widget.existing?['collaboration'] as JsonMap?)?['isSensitive'] == true;
   }
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _amount.dispose();
@@ -4051,6 +4325,7 @@ class _ExpenseEditorScreenState extends State<_ExpenseEditorScreen> {
     super.dispose();
   }
 
+  /// 편집 폼의 입력값을 검증한 뒤 생성 또는 수정 콜백으로 전달합니다.
   Future<void> _save() async {
     final amount = num.tryParse(_amount.text.trim());
     if (amount == null) return;
@@ -4096,6 +4371,7 @@ class _ExpenseEditorScreenState extends State<_ExpenseEditorScreen> {
     }
   }
 
+  /// Expense Editor Screen State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _EditorScaffold(
@@ -4161,6 +4437,7 @@ class _ExpenseEditorScreenState extends State<_ExpenseEditorScreen> {
   }
 }
 
+/// 병원 방문 정보와 연결 비용을 함께 입력받는 에디터입니다.
 class _MedicalVisitEditorScreen extends StatefulWidget {
   const _MedicalVisitEditorScreen({
     required this.existing,
@@ -4197,6 +4474,7 @@ class _MedicalVisitEditorScreen extends StatefulWidget {
       _MedicalVisitEditorScreenState();
 }
 
+/// 병원 방문 폼과 선택적 비용 생성 필드를 관리합니다.
 class _MedicalVisitEditorScreenState extends State<_MedicalVisitEditorScreen> {
   late final TextEditingController _hospital;
   late final TextEditingController _symptoms;
@@ -4205,6 +4483,7 @@ class _MedicalVisitEditorScreenState extends State<_MedicalVisitEditorScreen> {
   late final TextEditingController _expense;
   bool _isSensitive = false;
 
+  /// 위젯이 처음 생성될 때 기존 데이터와 입력 컨트롤러의 초기값을 채웁니다.
   @override
   void initState() {
     super.initState();
@@ -4228,6 +4507,7 @@ class _MedicalVisitEditorScreenState extends State<_MedicalVisitEditorScreen> {
         (widget.existing?['collaboration'] as JsonMap?)?['isSensitive'] == true;
   }
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _hospital.dispose();
@@ -4238,6 +4518,7 @@ class _MedicalVisitEditorScreenState extends State<_MedicalVisitEditorScreen> {
     super.dispose();
   }
 
+  /// 편집 폼의 입력값을 검증한 뒤 생성 또는 수정 콜백으로 전달합니다.
   Future<void> _save() async {
     try {
       if (widget.existing == null) {
@@ -4284,6 +4565,7 @@ class _MedicalVisitEditorScreenState extends State<_MedicalVisitEditorScreen> {
     }
   }
 
+  /// Medical Visit Editor Screen State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _EditorScaffold(
@@ -4341,6 +4623,7 @@ class _MedicalVisitEditorScreenState extends State<_MedicalVisitEditorScreen> {
   }
 }
 
+/// 질환 유형, 심각도, 상태, 민감 여부를 입력하는 바텀시트입니다.
 class _ConditionEditorSheet extends StatefulWidget {
   const _ConditionEditorSheet({
     required this.existing,
@@ -4373,6 +4656,7 @@ class _ConditionEditorSheet extends StatefulWidget {
   State<_ConditionEditorSheet> createState() => _ConditionEditorSheetState();
 }
 
+/// 질환 편집 시트의 선택값과 저장 payload를 관리합니다.
 class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
   late final TextEditingController _name;
   late final TextEditingController _notes;
@@ -4380,6 +4664,7 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
   String _severity = 'medium';
   String _status = 'active';
 
+  /// 위젯이 처음 생성될 때 기존 데이터와 입력 컨트롤러의 초기값을 채웁니다.
   @override
   void initState() {
     super.initState();
@@ -4394,6 +4679,7 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
     _status = widget.existing?['status'] as String? ?? 'active';
   }
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _name.dispose();
@@ -4401,6 +4687,7 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
     super.dispose();
   }
 
+  /// 편집 폼의 입력값을 검증한 뒤 생성 또는 수정 콜백으로 전달합니다.
   Future<void> _save() async {
     final diagnosedOn =
         _dateInput(widget.existing?['diagnosedOn'] as String?) ??
@@ -4439,6 +4726,7 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
     }
   }
 
+  /// Condition Editor Sheet State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _EditorSheet(
@@ -4507,6 +4795,7 @@ class _ConditionEditorSheetState extends State<_ConditionEditorSheet> {
   }
 }
 
+/// 복약 이름, 용량, 주기, 처방 병원과 활성 상태를 입력하는 바텀시트입니다.
 class _MedicationEditorSheet extends StatefulWidget {
   const _MedicationEditorSheet({
     required this.existing,
@@ -4543,6 +4832,7 @@ class _MedicationEditorSheet extends StatefulWidget {
   State<_MedicationEditorSheet> createState() => _MedicationEditorSheetState();
 }
 
+/// 복약 편집 시트의 입력 컨트롤러와 활성 토글 상태를 관리합니다.
 class _MedicationEditorSheetState extends State<_MedicationEditorSheet> {
   late final TextEditingController _name;
   late final TextEditingController _dosage;
@@ -4550,6 +4840,7 @@ class _MedicationEditorSheetState extends State<_MedicationEditorSheet> {
   late final TextEditingController _prescribedBy;
   bool _active = true;
 
+  /// 위젯이 처음 생성될 때 기존 데이터와 입력 컨트롤러의 초기값을 채웁니다.
   @override
   void initState() {
     super.initState();
@@ -4568,6 +4859,7 @@ class _MedicationEditorSheetState extends State<_MedicationEditorSheet> {
     _active = widget.existing?['isActive'] != false;
   }
 
+  /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
   void dispose() {
     _name.dispose();
@@ -4577,6 +4869,7 @@ class _MedicationEditorSheetState extends State<_MedicationEditorSheet> {
     super.dispose();
   }
 
+  /// 편집 폼의 입력값을 검증한 뒤 생성 또는 수정 콜백으로 전달합니다.
   Future<void> _save() async {
     final startedOn =
         _dateInput(widget.existing?['startedOn'] as String?) ??
@@ -4619,6 +4912,7 @@ class _MedicationEditorSheetState extends State<_MedicationEditorSheet> {
     }
   }
 
+  /// Medication Editor Sheet State 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _EditorSheet(
@@ -4671,12 +4965,14 @@ class _MedicationEditorSheetState extends State<_MedicationEditorSheet> {
   }
 }
 
+/// 탭 콘텐츠가 작은 화면에서도 자연스럽게 스크롤되도록 공통 여백을 제공합니다.
 class _ScrollableTab extends StatelessWidget {
   const _ScrollableTab({required this.onRefresh, required this.slivers});
 
   final Future<void> Function() onRefresh;
   final List<Widget> slivers;
 
+  /// Scrollable Tab 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return RefreshIndicator(
@@ -4689,12 +4985,14 @@ class _ScrollableTab extends StatelessWidget {
   }
 }
 
+/// 선택된 반려동물의 핵심 상태와 빠른 작업을 강조하는 상단 카드입니다.
 class _HeroCard extends StatelessWidget {
   const _HeroCard({required this.dog, required this.onOpenProfile});
 
   final JsonMap? dog;
   final Future<void> Function() onOpenProfile;
 
+  /// Hero Card 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final breed = dog?['breed'] as String? ?? '';
@@ -4768,6 +5066,7 @@ class _HeroCard extends StatelessWidget {
   }
 }
 
+/// 공동 보호자 목록과 최근 활동을 한 카드 안에 정리해 보여줍니다.
 class _FamilyCollaborationPanel extends StatelessWidget {
   const _FamilyCollaborationPanel({
     required this.access,
@@ -4783,6 +5082,7 @@ class _FamilyCollaborationPanel extends StatelessWidget {
   final List<JsonMap> activity;
   final JsonMap? hiddenSensitiveCounts;
 
+  /// Family Collaboration Panel 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final role = access['role'] as String? ?? 'viewer';
@@ -4834,6 +5134,7 @@ class _FamilyCollaborationPanel extends StatelessWidget {
   }
 }
 
+/// 개별 케어 일정의 상태, 담당자, 완료/건너뛰기 액션을 표시합니다.
 class _ScheduleCard extends StatelessWidget {
   const _ScheduleCard({
     required this.item,
@@ -4849,6 +5150,7 @@ class _ScheduleCard extends StatelessWidget {
   final Future<void> Function() onSkip;
   final Future<void> Function() onComplete;
 
+  /// Schedule Card 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final id = _asInt(item['id']);
@@ -4924,11 +5226,13 @@ class _ScheduleCard extends StatelessWidget {
   }
 }
 
+/// 시스템이 생성한 기본 케어 플랜의 출처와 개수를 요약합니다.
 class _CarePlanOverview extends StatelessWidget {
   const _CarePlanOverview({required this.schedules});
 
   final List<JsonMap> schedules;
 
+  /// Care Plan Overview 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final overdueCount = schedules.where((item) {
@@ -4960,12 +5264,14 @@ class _CarePlanOverview extends StatelessWidget {
   }
 }
 
+/// 카드 내부에서 상태값을 작게 강조하는 재사용 배지입니다.
 class _InlineStatusBadge extends StatelessWidget {
   const _InlineStatusBadge({required this.label, required this.color});
 
   final String label;
   final Color color;
 
+  /// Inline Status Badge 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Align(
@@ -4989,12 +5295,14 @@ class _InlineStatusBadge extends StatelessWidget {
   }
 }
 
+/// 민감 기록 저장 여부를 설명과 함께 전환하는 공통 스위치입니다.
 class _SensitiveSwitch extends StatelessWidget {
   const _SensitiveSwitch({required this.value, required this.onChanged});
 
   final bool value;
   final ValueChanged<bool> onChanged;
 
+  /// Sensitive Switch 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return SwitchListTile.adaptive(
@@ -5008,12 +5316,14 @@ class _SensitiveSwitch extends StatelessWidget {
   }
 }
 
+/// 기록 탭에서 섹션 제목, 비어 있음 문구, 기록 카드 목록을 묶습니다.
 class _RecordsSection extends StatelessWidget {
   const _RecordsSection({required this.title, required this.children});
 
   final String title;
   final List<Widget> children;
 
+  /// Records Section 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return _SectionCard(
@@ -5032,6 +5342,7 @@ class _RecordsSection extends StatelessWidget {
   }
 }
 
+/// 수정과 삭제 메뉴를 가진 단일 기록 카드입니다.
 class _MenuRecordCard extends StatelessWidget {
   const _MenuRecordCard({
     required this.title,
@@ -5055,6 +5366,7 @@ class _MenuRecordCard extends StatelessWidget {
   final Future<void> Function() onDelete;
   final JsonMap? collaboration;
 
+  /// Menu Record Card 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final isSensitive = collaboration?['isSensitive'] == true;
@@ -5146,11 +5458,13 @@ class _MenuRecordCard extends StatelessWidget {
   }
 }
 
+/// 리포트와 대시보드에서 공통으로 쓰는 얇은 테두리 섹션 카드입니다.
 class _SectionCard extends StatelessWidget {
   const _SectionCard({required this.child});
 
   final Widget child;
 
+  /// Section Card 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -5166,6 +5480,7 @@ class _SectionCard extends StatelessWidget {
   }
 }
 
+/// 아이콘과 라벨을 함께 표시하는 작은 액션 버튼입니다.
 class _ActionPill extends StatelessWidget {
   const _ActionPill({
     required this.label,
@@ -5180,6 +5495,7 @@ class _ActionPill extends StatelessWidget {
   final Color color;
   final Future<void> Function() onTap;
 
+  /// Action Pill 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return InkWell(
@@ -5207,12 +5523,14 @@ class _ActionPill extends StatelessWidget {
   }
 }
 
+/// 대시보드의 짧은 상태 수치를 칩 형태로 보여줍니다.
 class _StatChip extends StatelessWidget {
   const _StatChip({required this.label, required this.value});
 
   final String label;
   final String value;
 
+  /// Stat Chip 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -5237,6 +5555,7 @@ class _StatChip extends StatelessWidget {
   }
 }
 
+/// 비용 예측 상세 목록에서 한 행을 표현하는 화면용 값 객체입니다.
 class _ForecastBreakdownEntry {
   const _ForecastBreakdownEntry({required this.label, required this.value});
 
@@ -5244,11 +5563,13 @@ class _ForecastBreakdownEntry {
   final String value;
 }
 
+/// 비용 예측의 카테고리별 금액 근거를 리스트로 표시합니다.
 class _ForecastBreakdownList extends StatelessWidget {
   const _ForecastBreakdownList({required this.entries});
 
   final List<_ForecastBreakdownEntry> entries;
 
+  /// Forecast Breakdown List 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -5288,11 +5609,13 @@ class _ForecastBreakdownList extends StatelessWidget {
   }
 }
 
+/// 예측 엔진이 만든 주요 인사이트 목록을 렌더링합니다.
 class _ForecastInsightList extends StatelessWidget {
   const _ForecastInsightList({required this.insights});
 
   final List<JsonMap> insights;
 
+  /// Forecast Insight List 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -5306,11 +5629,13 @@ class _ForecastInsightList extends StatelessWidget {
   }
 }
 
+/// 인사이트 하나의 심각도, 제목, 설명, 권장 액션을 표시합니다.
 class _ForecastInsightTile extends StatelessWidget {
   const _ForecastInsightTile({required this.insight});
 
   final JsonMap insight;
 
+  /// Forecast Insight Tile 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final kind = insight['kind'] as String?;
@@ -5384,6 +5709,7 @@ class _ForecastInsightTile extends StatelessWidget {
   }
 }
 
+/// 병원 방문 전 확인할 최근 변화, 질문, 누락 기록 요약을 보여줍니다.
 class _VisitReportSummaryCard extends StatelessWidget {
   const _VisitReportSummaryCard({
     required this.report,
@@ -5395,6 +5721,7 @@ class _VisitReportSummaryCard extends StatelessWidget {
   final JsonMap? summary;
   final JsonMap? share;
 
+  /// Visit Report Summary Card 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final summary = this.summary;
@@ -5499,6 +5826,7 @@ class _VisitReportSummaryCard extends StatelessWidget {
   }
 }
 
+/// 리포트 탭에서 제목과 항목 리스트를 공통 형식으로 표시합니다.
 class _ReportListSection extends StatelessWidget {
   const _ReportListSection({
     required this.title,
@@ -5516,6 +5844,7 @@ class _ReportListSection extends StatelessWidget {
   final String emptyText;
   final String? trailingKey;
 
+  /// Report List Section 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -5544,6 +5873,7 @@ class _ReportListSection extends StatelessWidget {
   }
 }
 
+/// 리포트 목록 안의 단일 항목을 아이콘과 보조 문구로 표현합니다.
 class _ReportListTile extends StatelessWidget {
   const _ReportListTile({
     required this.title,
@@ -5555,6 +5885,7 @@ class _ReportListTile extends StatelessWidget {
   final String body;
   final String? trailing;
 
+  /// Report List Tile 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final color = _reportSeverityColor(trailing);
@@ -5619,12 +5950,14 @@ class _ReportListTile extends StatelessWidget {
   }
 }
 
+/// 짧은 리포트 항목을 빽빽하게 나열할 때 쓰는 압축 섹션입니다.
 class _ReportCompactSection extends StatelessWidget {
   const _ReportCompactSection({required this.title, required this.lines});
 
   final String title;
   final List<String> lines;
 
+  /// Report Compact Section 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -5646,6 +5979,7 @@ class _ReportCompactSection extends StatelessWidget {
   }
 }
 
+/// 예측 신뢰도, 나이 단계, 주요 비용 동인을 설명하는 카드입니다.
 class _ForecastExplanationCard extends StatelessWidget {
   const _ForecastExplanationCard({
     required this.explanation,
@@ -5655,6 +5989,7 @@ class _ForecastExplanationCard extends StatelessWidget {
   final JsonMap explanation;
   final JsonMap? forecast;
 
+  /// Forecast Explanation Card 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     final breedProfile = _jsonMapOrNull(explanation['breedProfile']);
@@ -5727,11 +6062,13 @@ class _ForecastExplanationCard extends StatelessWidget {
   }
 }
 
+/// 예측 동인 하나의 금액 영향과 근거 문장을 보여줍니다.
 class _ForecastDriverTile extends StatelessWidget {
   const _ForecastDriverTile({required this.driver});
 
   final JsonMap driver;
 
+  /// Forecast Driver Tile 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -5777,11 +6114,13 @@ class _ForecastDriverTile extends StatelessWidget {
   }
 }
 
+/// 짧은 설명이나 상태값을 강조하는 공통 알약형 라벨입니다.
 class _InfoPill extends StatelessWidget {
   const _InfoPill({required this.label});
 
   final String label;
 
+  /// Info Pill 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -5798,11 +6137,13 @@ class _InfoPill extends StatelessWidget {
   }
 }
 
+/// 데이터가 없을 때 섹션 높이를 유지하며 빈 상태 문구를 표시합니다.
 class _EmptyLine extends StatelessWidget {
   const _EmptyLine(this.text);
 
   final String text;
 
+  /// Empty Line 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -5812,6 +6153,7 @@ class _EmptyLine extends StatelessWidget {
   }
 }
 
+/// 날짜 값과 선택 액션을 동일한 형태로 제공하는 입력 타일입니다.
 class _DateTile extends StatelessWidget {
   const _DateTile({
     super.key,
@@ -5824,6 +6166,7 @@ class _DateTile extends StatelessWidget {
   final String value;
   final VoidCallback onTap;
 
+  /// Date Tile 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return InkWell(
@@ -5842,12 +6185,14 @@ class _DateTile extends StatelessWidget {
   }
 }
 
+/// 전체 화면 에디터의 앱바, 본문, 저장 버튼 배치를 통일합니다.
 class _EditorScaffold extends StatelessWidget {
   const _EditorScaffold({required this.title, required this.child});
 
   final String title;
   final Widget child;
 
+  /// Editor Scaffold 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -5871,12 +6216,14 @@ class _EditorScaffold extends StatelessWidget {
   }
 }
 
+/// 바텀시트 에디터의 제목, 본문, 액션 영역을 공통으로 구성합니다.
 class _EditorSheet extends StatelessWidget {
   const _EditorSheet({required this.title, required this.child});
 
   final String title;
   final Widget child;
 
+  /// Editor Sheet 위젯의 화면 배치와 사용자 상호작용 콜백을 구성합니다.
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -5907,6 +6254,7 @@ class _EditorSheet extends StatelessWidget {
   }
 }
 
+/// 기록 저장 성공 후 사용자가 확인할 수 있는 짧은 완료 다이얼로그를 표시합니다.
 Future<void> _showRecordSavedDialog(BuildContext context) {
   return showDialog<void>(
     context: context,
@@ -5941,6 +6289,7 @@ ButtonStyle _primaryButtonStyle() {
   );
 }
 
+/// 대시보드 탭 enum을 앱바에 표시할 한국어 제목으로 바꿉니다.
 String _tabTitle(_DashboardTab tab) {
   return switch (tab) {
     _DashboardTab.today => '오늘 해야 할 일',
@@ -5950,6 +6299,7 @@ String _tabTitle(_DashboardTab tab) {
   };
 }
 
+/// 질환 유형 코드를 사용자가 이해할 수 있는 한국어 라벨로 바꿉니다.
 String _conditionTypeLabel(String? value) {
   return switch (value) {
     'allergy' => '알레르기',
@@ -5958,6 +6308,7 @@ String _conditionTypeLabel(String? value) {
   };
 }
 
+/// 멤버십 권한 코드를 공동 보호자 역할 라벨로 변환합니다.
 String _roleLabel(String? value) {
   return switch (value) {
     'owner' => 'Owner',
@@ -5967,6 +6318,7 @@ String _roleLabel(String? value) {
   };
 }
 
+/// 감사 로그 액션 코드를 최근 활동 문구로 변환합니다.
 String _activityActionLabel(String? value) {
   return switch (value) {
     'create' => '작성',
@@ -5980,6 +6332,7 @@ String _activityActionLabel(String? value) {
   };
 }
 
+/// 공동 보호자 JSON에서 이름, 이메일, 역할을 조합한 표시 문자열을 만듭니다.
 String _memberLabel(JsonMap member) {
   final user = member['user'] as JsonMap?;
   final name = user?['name'] as String?;
@@ -5997,23 +6350,27 @@ String _memberLabel(JsonMap member) {
   return parts.join(' · ');
 }
 
+/// ISO 날짜 문자열을 yyyy.MM.dd 화면 표기 형식으로 변환합니다.
 String _formatDate(String? value) {
   final date = value == null ? null : DateTime.tryParse(value);
   if (date == null) return '';
   return DateFormat('yyyy.MM.dd').format(date);
 }
 
+/// 서버 날짜 문자열을 에디터 입력칸에서 쓰는 yyyy-MM-dd 형식으로 정규화합니다.
 String? _dateInput(String? value) {
   final date = value == null ? null : DateTime.tryParse(value);
   if (date == null) return null;
   return DateFormat('yyyy-MM-dd').format(date);
 }
 
+/// 숫자 금액을 한국 원화 표기 문자열로 변환합니다.
 String _won(Object? value) {
   final amount = _asNum(value) ?? 0;
   return '${NumberFormat.decimalPattern('ko_KR').format(amount.round())}원';
 }
 
+/// 체중 추세 JSON을 증가, 감소, 유지 문구로 요약합니다.
 String _weightTrendLabel(JsonMap? trend) {
   if (trend == null) return '기록 부족';
   final deltaKg = _asNum(trend['deltaKg']) ?? 0;
@@ -6022,6 +6379,7 @@ String _weightTrendLabel(JsonMap? trend) {
   return '$direction ${deltaKg.abs().toStringAsFixed(1)}kg';
 }
 
+/// 리포트 심각도 코드에 맞춰 카드 강조 색상을 반환합니다.
 Color _reportSeverityColor(String? value) {
   return switch (value) {
     'high' => _danger,
@@ -6031,6 +6389,7 @@ Color _reportSeverityColor(String? value) {
   };
 }
 
+/// 리포트 심각도 코드를 한국어 위험도 라벨로 변환합니다.
 String _reportSeverityLabel(String? value) {
   return switch (value) {
     'high' => '중요',
@@ -6040,6 +6399,7 @@ String _reportSeverityLabel(String? value) {
   };
 }
 
+/// 케어 실패 원인 코드를 일정 카드에 표시할 문구로 바꿉니다.
 String? _careFailureLabel(String? value) {
   return switch (value) {
     'missed_repeated' => '반복 지연: 담당자 확인 필요',
@@ -6050,6 +6410,7 @@ String? _careFailureLabel(String? value) {
   };
 }
 
+/// 케어 실패 원인에 따라 일정 카드의 강조 색을 선택합니다.
 Color _careFailureColor(String? value) {
   return switch (value) {
     'missed_repeated' => _danger,
@@ -6059,6 +6420,7 @@ Color _careFailureColor(String? value) {
   };
 }
 
+/// 케어 일정 목록을 예정일 오름차순으로 정렬하기 위한 비교 함수입니다.
 int _compareScheduleDate(JsonMap a, JsonMap b) {
   final left = DateTime.tryParse(a['dueDate'] as String? ?? '');
   final right = DateTime.tryParse(b['dueDate'] as String? ?? '');
@@ -6068,6 +6430,7 @@ int _compareScheduleDate(JsonMap a, JsonMap b) {
   return left.compareTo(right);
 }
 
+/// 타임라인 기록을 이벤트 날짜 기준 최신순으로 정렬합니다.
 int _compareByEventDateDesc(JsonMap a, JsonMap b) {
   final left = _bestDate(a);
   final right = _bestDate(b);
@@ -6077,6 +6440,7 @@ int _compareByEventDateDesc(JsonMap a, JsonMap b) {
   return right.compareTo(left);
 }
 
+/// 활동 기록을 수정 시각 기준 최신순으로 정렬합니다.
 int _compareByUpdatedAtDesc(JsonMap a, JsonMap b) {
   final left = DateTime.tryParse(
     a['updatedAt'] as String? ?? a['createdAt'] as String? ?? '',
@@ -6107,6 +6471,7 @@ DateTime? _bestDate(JsonMap item) {
   return null;
 }
 
+/// JSON 숫자 값이 int, num, 문자열 어떤 형태로 와도 안전하게 int로 변환합니다.
 int? _asInt(Object? value) {
   if (value is int) return value;
   if (value is num) return value.toInt();
@@ -6122,6 +6487,7 @@ JsonMap? _jsonMapOrNull(Object? value) {
   return null;
 }
 
+/// 서버 응답의 동적 리스트를 화면에서 쓰는 JsonMap 리스트로 정규화합니다.
 List<JsonMap> _jsonMapList(Object? value) {
   if (value is! List) return const [];
   return value.map(_jsonMapOrNull).whereType<JsonMap>().toList(growable: false);
@@ -6133,6 +6499,7 @@ num? _asNum(Object? value) {
   return null;
 }
 
+/// 예측과 실제 지출의 일치 유형 코드를 리포트 설명 문구로 바꿉니다.
 String _forecastMatchTypeLabel(String? value) {
   return switch (value) {
     'exact' => '견종 직접 매칭',
@@ -6142,6 +6509,7 @@ String _forecastMatchTypeLabel(String? value) {
   };
 }
 
+/// 예측 상세 JSON을 카드 안에서 읽을 수 있는 핵심 문장 목록으로 압축합니다.
 List<String> _plainForecastSummary({
   required JsonMap? forecast,
   required JsonMap? breedProfile,
@@ -6193,6 +6561,7 @@ List<String> _plainForecastSummary({
   return lines;
 }
 
+/// 나이 단계 설명에서 중복 접두어를 제거해 짧은 문장으로 정리합니다.
 String _plainAgeStageLine(String value) {
   return switch (value) {
     '성장기' => '성장기라 예방접종과 초기 검진 비용을 조금 더 잡았어요.',
@@ -6203,6 +6572,7 @@ String _plainAgeStageLine(String value) {
   };
 }
 
+/// 예측 신뢰도 코드를 사용자가 이해할 수 있는 설명 문장으로 변환합니다.
 String _plainConfidenceLine(String? value) {
   return switch (value) {
     'high' => '기록이 충분해서 이번 예측은 비교적 안정적인 편이에요.',
@@ -6211,6 +6581,7 @@ String _plainConfidenceLine(String? value) {
   };
 }
 
+/// 예측 동인 라벨의 내부 접두어를 제거해 화면용 라벨로 정리합니다.
 String _plainForecastDriverLabel(String label) {
   if (label.contains('기본 식비')) return '사료비';
   if (label.contains('미용') || label.contains('코트')) return '미용비';
@@ -6230,6 +6601,7 @@ String _plainForecastDriverLabel(String label) {
   return label;
 }
 
+/// 예측 동인의 상세 근거 JSON을 자연스러운 한 문장으로 조합합니다.
 String _plainForecastDriverReason(JsonMap driver) {
   final label = driver['label'] as String? ?? '';
   if (label.contains('기본 식비')) {
@@ -6277,6 +6649,7 @@ String _plainForecastDriverReason(JsonMap driver) {
   return '이 항목이 월 예상 비용에 영향을 줬어요.';
 }
 
+/// 예측 인사이트 심각도에 맞춰 아이콘과 배지 색상을 선택합니다.
 Color _forecastInsightColor(String? value) {
   return switch (value) {
     'attention' => _primary,

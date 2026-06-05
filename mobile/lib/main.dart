@@ -529,6 +529,15 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
     });
   }
 
+  // pending 여부와 관계없이 선택한 케어 일정을 삭제합니다.
+  // 삭제 후에는 오늘 일정 목록과 로컬 알림 예약이 달라질 수 있어 대시보드 전체를 다시 불러옵니다.
+  Future<void> _deleteSchedule(int scheduleId) async {
+    await _runBusy(() async {
+      await widget.apiClient.deleteCareSchedule(scheduleId);
+      await _loadDashboard();
+    });
+  }
+
   // pending 일정을 건너뛰기 상태로 바꿉니다.
   // 반복 일정이면 서버가 다음 회차를 생성하므로 완료 후 전체 일정 목록을 다시 불러옵니다.
   Future<void> _skipSchedule(int scheduleId) async {
@@ -1109,6 +1118,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
                 onOpenProfile: _openDogEditor,
                 onCreateSchedule: () => _openScheduleEditor(),
                 onEditSchedule: (item) => _openScheduleEditor(existing: item),
+                onDeleteSchedule: _deleteSchedule,
                 onSkipSchedule: _skipSchedule,
                 onCompleteSchedule: _completeSchedule,
                 onCreateHealthLog: () => _openHealthLogEditor(),
@@ -1606,6 +1616,7 @@ class _TodayTab extends StatelessWidget {
     required this.onOpenProfile,
     required this.onCreateSchedule,
     required this.onEditSchedule,
+    required this.onDeleteSchedule,
     required this.onSkipSchedule,
     required this.onCompleteSchedule,
     required this.onCreateHealthLog,
@@ -1624,6 +1635,7 @@ class _TodayTab extends StatelessWidget {
   final Future<void> Function() onOpenProfile;
   final Future<void> Function() onCreateSchedule;
   final Future<void> Function(JsonMap item) onEditSchedule;
+  final Future<void> Function(int scheduleId) onDeleteSchedule;
   final Future<void> Function(int scheduleId) onSkipSchedule;
   final Future<void> Function(int scheduleId) onCompleteSchedule;
   final Future<void> Function() onCreateHealthLog;
@@ -1748,6 +1760,11 @@ class _TodayTab extends StatelessWidget {
                             item: item,
                             canEdit: canEditRecords,
                             onEdit: () => onEditSchedule(item),
+                            onDelete: () {
+                              final id = _asInt(item['id']);
+                              if (id != null) return onDeleteSchedule(id);
+                              return Future<void>.value();
+                            },
                             onSkip: () {
                               final id = _asInt(item['id']);
                               if (id != null) return onSkipSchedule(id);
@@ -3792,6 +3809,7 @@ class _ScheduleCard extends StatelessWidget {
     required this.item,
     required this.canEdit,
     required this.onEdit,
+    required this.onDelete,
     required this.onSkip,
     required this.onComplete,
   });
@@ -3799,6 +3817,7 @@ class _ScheduleCard extends StatelessWidget {
   final JsonMap item;
   final bool canEdit;
   final Future<void> Function() onEdit;
+  final Future<void> Function() onDelete;
   final Future<void> Function() onSkip;
   final Future<void> Function() onComplete;
 
@@ -3851,10 +3870,26 @@ class _ScheduleCard extends StatelessWidget {
           if (canEdit)
             Row(
               children: [
-                OutlinedButton(
-                  key: ValueKey('schedule-edit-$id'),
-                  onPressed: onEdit,
-                  child: const Text('수정'),
+                PopupMenuButton<String>(
+                  key: ValueKey('schedule-menu-$id'),
+                  onSelected: (value) async {
+                    if (value == 'edit') {
+                      await onEdit();
+                      return;
+                    }
+                    if (value == 'delete') {
+                      final confirmed = await _confirmDeleteSchedule(context);
+                      if (confirmed) await onDelete();
+                    }
+                  },
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'edit', child: Text('수정')),
+                    PopupMenuItem(value: 'delete', child: Text('삭제')),
+                  ],
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(Icons.more_vert_rounded),
+                  ),
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton(
@@ -5056,6 +5091,34 @@ Future<void> _showRecordSavedDialog(BuildContext context) {
       );
     },
   );
+}
+
+// 케어 일정 삭제는 되돌릴 수 없으므로 서버 요청 전에 한 번 더 확인합니다.
+// 실수로 오늘 일정 카드의 메뉴를 잘못 누른 경우 데이터가 바로 사라지지 않게 막는 안전장치입니다.
+Future<bool> _confirmDeleteSchedule(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        title: const Text('일정을 삭제할까요?'),
+        content: const Text('삭제한 일정은 다시 복구할 수 없습니다.'),
+        actions: [
+          TextButton(
+            key: const ValueKey('schedule-delete-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            key: const ValueKey('schedule-delete-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: _danger),
+            child: const Text('삭제'),
+          ),
+        ],
+      );
+    },
+  );
+  return confirmed ?? false;
 }
 
 // 주요 저장/제출 버튼의 공통 스타일을 반환합니다.

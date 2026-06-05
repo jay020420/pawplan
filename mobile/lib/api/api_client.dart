@@ -447,6 +447,12 @@ class ApiClient {
     );
   }
 
+  // 케어 일정을 삭제합니다.
+  // 서버가 권한 확인과 감사 로그 기록을 처리하므로 앱은 성공 후 목록만 다시 갱신합니다.
+  Future<JsonMap> deleteCareSchedule(int scheduleId) {
+    return _request<JsonMap>('DELETE', '/care-schedules/$scheduleId');
+  }
+
   // 케어 일정을 오늘 목록에서 건너뛰기 처리합니다.
   // 완료와 달리 수행 기록을 남기지 않고 다음 반복 또는 목록 갱신만 서버 규칙에 맡깁니다.
   Future<JsonMap> skipSchedule(int scheduleId) {

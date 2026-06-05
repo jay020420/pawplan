@@ -1905,6 +1905,31 @@ appRoutes.patch(
   }),
 );
 
+// 돌봄 일정 삭제 API입니다.
+// 일정 ID에서 반려견을 찾고 owner/editor 권한을 확인한 뒤 해당 일정 row만 제거합니다.
+appRoutes.delete(
+  "/care-schedules/:scheduleId",
+  asyncHandler(async (req, res) => {
+    const ownerId = userId(req as AuthedRequest);
+    const scheduleId = parseId(req.params.scheduleId, "scheduleId");
+    const existing = await requireScheduleWriteAccess(ownerId, scheduleId);
+    await prisma.careSchedule.delete({ where: { id: scheduleId } });
+    await writeAuditEvent(prisma, {
+      dogId: existing.dogId,
+      actorId: ownerId,
+      entityType: "care_schedule",
+      entityId: scheduleId,
+      action: "delete",
+      summary: existing.title,
+      metadata: {
+        scheduleType: existing.scheduleType,
+        status: existing.status,
+      },
+    });
+    ok(res, { deleted: true });
+  }),
+);
+
 // 돌봄 일정 완료 API입니다.
 // 반복 일정이면 현재 일정을 완료 처리한 뒤 다음 예정 일정을 자동으로 생성합니다.
 appRoutes.post(

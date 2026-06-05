@@ -89,6 +89,23 @@ npm run seed:demo
 - Email: `demo@pawplan.kr`
 - Password: `password123`
 
+## 동물병원 진료비 스냅샷
+
+농림축산식품부 동물병원 진료비 공개 페이지는 문서화된 API를 제공하지 않지만, 화면에서 JSON 엔드포인트를 호출합니다. 아래 명령은 공식 페이지의 항목/지역 코드를 읽은 뒤 전국, 시도, 시군구 가격을 `data/animal-clinic-fees.json`으로 저장합니다.
+
+```powershell
+cd H:\programming\jonsulpu\backend
+npm run scrape:clinic-fees
+```
+
+검증용으로 호출 수를 줄일 때는 제한 옵션을 사용합니다.
+
+```powershell
+npm run scrape:clinic-fees -- -- --limit-items=2 --limit-regions=2 --dry-run
+```
+
+기본 호출 간격은 `120ms`입니다. 정부 사이트 부하를 줄여야 할 때는 `--delay-ms` 값을 늘립니다.
+
 ## 현재 구현된 MVP 범위
 
 - 이메일 회원가입, 로그인, JWT 인증

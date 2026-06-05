@@ -256,9 +256,9 @@ function buildQuestions(args: {
     });
   }
 
-  const followUps = args.visits30.filter((visit) => visit.followUpDate);
   // 최근 방문에서 추적 날짜가 잡힌 경우에는 이번 방문 목적과 연결되는지 확인하게 합니다.
   // 같은 기간의 여러 방문을 하나로 묶어 보호자가 일정 누락을 발견하기 쉽도록 합니다.
+  const followUps = args.visits30.filter((visit) => visit.followUpDate);
   if (followUps.length > 0) {
     questions.push({
       priority: "medium",
@@ -401,8 +401,11 @@ export async function buildVisitReport(tx: Tx, dogId: bigint, userId: bigint) {
   // 같은 원본 목록에서 리포트 목적별 부분집합을 만듭니다.
   // 30일 창은 "이번 방문에서 꼭 말할 변화", 전체 목록은 복약/질환 맥락과 과거 방문 요약에 사용합니다.
   const symptoms = healthLogs.filter((log) => log.logType === "symptom");
+  // 최근 30일 증상은 최근 변화와 질문 우선순위를 결정하는 핵심 표본입니다.
   const symptoms30 = symptoms.filter((log) => log.recordedAt >= since30);
+  // 최근 30일 체중은 급격한 증감 질문과 누락 기록 판단에 사용합니다.
   const weights30 = weights.filter((log) => log.recordedAt >= since30);
+  // 최근 30일 방문은 후속 일정 질문과 최근 진료 맥락 요약에 사용합니다.
   const visits30 = visits.filter((visit) => visit.visitDate >= since30);
   const medications30 = medications.filter(
     (medication) => medication.startedOn && medication.startedOn >= since30,
@@ -439,11 +442,13 @@ export async function buildVisitReport(tx: Tx, dogId: bigint, userId: bigint) {
   // API 응답용 summaryJson은 모바일 화면에서 카드와 목록으로 바로 펼칠 수 있는 구조를 유지합니다.
   // 사용자 입력 문자열은 공백을 정리하고, 날짜는 yyyy-mm-dd로 줄여 공유 텍스트와 JSON의 표현을 맞춥니다.
   const age = ageYears(dog.birthDate);
+  // 최신 증상은 리포트 카드에서 빠르게 확인할 수 있도록 최대 5건만 표시합니다.
   const latestSymptoms = symptoms.slice(0, 5).map((log) => ({
     recordedAt: formatDate(log.recordedAt),
     title: textOrNull(log.title),
     memo: logLabel(log),
   }));
+  // 활성 복약은 약 이름과 용량/빈도 누락 여부를 화면에서 바로 확인할 수 있게 정규화합니다.
   const activeMedications = medications.map((medication) => ({
     name: medication.medicationName,
     dosage: textOrNull(medication.dosage),
@@ -452,6 +457,7 @@ export async function buildVisitReport(tx: Tx, dogId: bigint, userId: bigint) {
     notes: textOrNull(medication.notes),
     label: medicationLabel(medication),
   }));
+  // 활성 질환은 추적 상담에 필요한 진단일, 심각도, 상태를 함께 담습니다.
   const activeConditions = conditions.map((condition) => ({
     type: condition.conditionType,
     name: condition.conditionName,
@@ -460,6 +466,7 @@ export async function buildVisitReport(tx: Tx, dogId: bigint, userId: bigint) {
     status: condition.status,
     notes: textOrNull(condition.notes),
   }));
+  // 최근 방문은 병원명과 진단/처치/후속일을 한 구조로 묶어 이전 진료 맥락을 보존합니다.
   const recentVisits = visits.map((visit) => ({
     hospitalName: visit.hospitalName,
     veterinarianName: textOrNull(visit.veterinarianName),
@@ -564,6 +571,203 @@ export async function buildVisitReport(tx: Tx, dogId: bigint, userId: bigint) {
   return tx.visitReport.create({
     data: {
       dogId,
+      title,
+      summaryJson: summary,
+      renderedText,
+      generatedBy: userId,
+    },
+  });
+}
+
+// 고양이의 최근 건강 데이터를 모아 병원 방문 준비용 리포트를 생성합니다.
+// 반려견 리포트와 같은 질문/누락 기록 로직을 재사용하되 저장 대상과 summary 루트 키는 cat 전용 테이블에 맞춥니다.
+export async function buildCatVisitReport(tx: Tx, catId: bigint, userId: bigint) {
+  const now = new Date();
+  const since30 = new Date(now.getTime() - 30 * dayMs);
+  const since90 = new Date(now.getTime() - 90 * dayMs);
+
+  // 리포트 작성에 필요한 고양이 프로필, 건강 로그, 복약, 질환, 방문 기록을 병렬로 조회합니다.
+  // 최근 변화 판단은 30일 창을 쓰지만, 증상 목록은 충분한 맥락을 위해 90일치까지 가져옵니다.
+  const [cat, healthLogs, weights, medications, conditions, visits] =
+    await Promise.all([
+      tx.cat.findUniqueOrThrow({ where: { id: catId } }),
+      tx.catHealthLog.findMany({
+        where: { catId, recordedAt: { gte: since90 } },
+        orderBy: { recordedAt: "desc" },
+        take: 40,
+      }),
+      tx.catHealthLog.findMany({
+        where: { catId, logType: "weight", valueNumeric: { not: null } },
+        orderBy: { recordedAt: "desc" },
+        take: 12,
+      }),
+      tx.catMedication.findMany({
+        where: { catId, isActive: true },
+        orderBy: { startedOn: "desc" },
+        take: 10,
+      }),
+      tx.catCondition.findMany({
+        where: { catId, status: { in: ["active", "monitoring"] } },
+        orderBy: { updatedAt: "desc" },
+        take: 10,
+      }),
+      tx.catMedicalVisit.findMany({
+        where: { catId },
+        orderBy: { visitDate: "desc" },
+        take: 8,
+      }),
+    ]);
+
+  // 조회한 원본 목록을 리포트 목적별로 나눕니다.
+  // 최근 시작된 복약/질환과 최근 방문은 수의사 질문 생성의 우선순위를 높이는 입력입니다.
+  const symptoms = healthLogs.filter((log) => log.logType === "symptom");
+  // 최근 30일 증상은 최근 변화와 질문 우선순위를 결정하는 핵심 표본입니다.
+  const symptoms30 = symptoms.filter((log) => log.recordedAt >= since30);
+  // 최근 30일 체중은 급격한 증감 질문과 누락 기록 판단에 사용합니다.
+  const weights30 = weights.filter((log) => log.recordedAt >= since30);
+  // 최근 30일 방문은 후속 일정 질문과 최근 진료 맥락 요약에 사용합니다.
+  const visits30 = visits.filter((visit) => visit.visitDate >= since30);
+  const medications30 = medications.filter(
+    (m) => m.startedOn && m.startedOn >= since30,
+  );
+  const conditions30 = conditions.filter(
+    (c) => c.diagnosedOn && c.diagnosedOn >= since30,
+  );
+  const trend = weightTrend(weights30.length >= 2 ? weights30 : weights);
+
+  // 반려견/고양이 공통 리포트 빌더를 사용해 최근 변화, 질문, 누락 기록을 같은 기준으로 계산합니다.
+  const recentChanges = buildRecentChanges({ symptoms30, weights30, visits30, medications30, conditions30 });
+  const questionList = buildQuestions({ symptoms30, trend, medications, conditions, visits30 });
+  const missingRecords = buildMissingRecords({ symptoms30, weights30, medications, conditions, visits });
+
+  // 모바일 화면에서 바로 펼칠 수 있도록 summaryJson은 구조화된 배열과 날짜 문자열을 함께 보관합니다.
+  const age = ageYears(cat.birthDate);
+  // 최신 증상은 리포트 카드에서 빠르게 확인할 수 있도록 최대 5건만 표시합니다.
+  const latestSymptoms = symptoms.slice(0, 5).map((log) => ({
+    recordedAt: formatDate(log.recordedAt),
+    title: textOrNull(log.title),
+    memo: logLabel(log),
+  }));
+  // 활성 복약은 약 이름과 용량/빈도 누락 여부를 화면에서 바로 확인할 수 있게 정규화합니다.
+  const activeMedications = medications.map((m) => ({
+    name: m.medicationName,
+    dosage: textOrNull(m.dosage),
+    frequencyText: textOrNull(m.frequencyText),
+    startedOn: formatDate(m.startedOn),
+    notes: textOrNull(m.notes),
+    label: medicationLabel(m),
+  }));
+  // 활성 질환은 추적 상담에 필요한 진단일, 심각도, 상태를 함께 담습니다.
+  const activeConditions = conditions.map((c) => ({
+    type: c.conditionType,
+    name: c.conditionName,
+    severity: textOrNull(c.severity),
+    diagnosedOn: formatDate(c.diagnosedOn),
+    status: c.status,
+    notes: textOrNull(c.notes),
+  }));
+  // 최근 방문은 병원명과 진단/처치/후속일을 한 구조로 묶어 이전 진료 맥락을 보존합니다.
+  const recentVisits = visits.map((visit) => ({
+    hospitalName: visit.hospitalName,
+    veterinarianName: textOrNull(visit.veterinarianName),
+    visitDate: formatDate(visit.visitDate),
+    visitReason: textOrNull(visit.visitReason),
+    symptoms: textOrNull(visit.symptoms),
+    diagnosis: textOrNull(visit.diagnosis),
+    treatment: textOrNull(visit.treatment),
+    prescribedItems: textOrNull(visit.prescribedItems),
+    followUpDate: formatDate(visit.followUpDate),
+    notes: textOrNull(visit.notes),
+    label: visitLabel(visit),
+  }));
+
+  const summary = {
+    reportVersion: "cat_vet_visit_summary_v1",
+    generatedAt: now.toISOString(),
+    cat: {
+      name: cat.name,
+      breed: cat.breed,
+      ageYears: age,
+      currentWeightKg: cat.currentWeightKg ? Number(cat.currentWeightKg) : null,
+    },
+    recent30Days: {
+      windowStart: formatDate(since30),
+      windowEnd: formatDate(now),
+      symptomCount: symptoms30.length,
+      visitCount: visits30.length,
+      medicationStartCount: medications30.length,
+      conditionStartCount: conditions30.length,
+      weightTrend: trend,
+      changes: recentChanges,
+    },
+    recentSymptoms: latestSymptoms,
+    weightTrend: trend,
+    activeMedications,
+    conditions: activeConditions,
+    recentVisits,
+    questionList,
+    missingRecords,
+    share: {
+      pdfStatus: "not_generated",
+      pdfUrl: null,
+      sharePath: null,
+      suggestedFilename: `${cat.name}-visit-report-${formatDate(now)}.txt`,
+      shareTextAvailable: true,
+    },
+  };
+
+  // 공유 텍스트는 PDF 생성 기능이 없어도 병원에서 바로 보여줄 수 있는 백업 본문입니다.
+  // summaryJson과 같은 계산 결과를 사용해 카드 화면과 공유 문서의 내용이 어긋나지 않게 합니다.
+  const title = `${formatDate(now)} 병원 방문 리포트`;
+  const renderedText = [
+    `${cat.name} / ${cat.breed}${age !== null ? ` / ${age}세` : ""}`,
+    renderSection(
+      "진료 전 핵심 요약",
+      [
+        symptoms30.length
+          ? `최근 30일 증상 ${symptoms30.length}건: ${symptoms30.slice(0, 3).map(logLabel).join(", ")}`
+          : "최근 30일 증상 기록 없음",
+        trend
+          ? `체중 변화: ${trend.previousWeightKg}kg -> ${trend.currentWeightKg}kg (${trend.deltaPct}%)`
+          : "체중 변화 판단에 충분한 기록 없음",
+        visits30.length
+          ? `최근 30일 병원 방문 ${visits30.length}회`
+          : "최근 30일 병원 방문 기록 없음",
+      ],
+    ),
+    renderSection(
+      "수의사에게 물어볼 질문",
+      questionList.map((item) => `${item.question} (${item.reason})`),
+    ),
+    renderSection(
+      "복약/질환",
+      [
+        medications.length
+          ? `복용약: ${activeMedications.map((item) => item.label).join(", ")}`
+          : "현재 복용약 기록 없음",
+        conditions.length
+          ? `주의 정보: ${activeConditions.map((item) => item.name).join(", ")}`
+          : "등록된 알레르기/기저질환 없음",
+      ],
+    ),
+    renderSection(
+      "최근 방문",
+      recentVisits.length
+        ? recentVisits.slice(0, 5).map((visit) => visit.label)
+        : ["최근 병원 방문 기록 없음"],
+    ),
+    renderSection(
+      "누락/확인 필요 기록",
+      missingRecords.map((item) => `${item.title}: ${item.reason}`),
+    ),
+    visitReportNotice,
+  ].join("\n\n");
+
+  // 고양이 전용 visit report 테이블에 구조화 JSON과 렌더링된 본문을 함께 저장합니다.
+  // generatedBy는 이후 가족 협업 감사 기록이나 공유 기능에서 작성자를 확인하는 기준입니다.
+  return tx.catVisitReport.create({
+    data: {
+      catId,
       title,
       summaryJson: summary,
       renderedText,

@@ -535,6 +535,8 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
               .cast<JsonMap>(),
         );
     });
+
+    await widget.notifications.syncCareReminders(_catSchedules);
   }
 
   /// 현재 반려동물 유형에 맞춰 화면 전체 데이터를 다시 불러옵니다.
@@ -741,6 +743,14 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
         repeatCycleDays: repeatCycleDays,
         assignedToUserId: assignedToUserId,
       );
+      await _loadDashboard();
+    });
+  }
+
+  /// 현재 선택된 반려견의 케어 일정을 삭제하고 대시보드와 알림 예약을 다시 맞춥니다.
+  Future<void> _deleteSchedule(int scheduleId) async {
+    await _runBusy(() async {
+      await widget.apiClient.deleteCareSchedule(scheduleId);
       await _loadDashboard();
     });
   }
@@ -1161,6 +1171,14 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
         repeatCycleDays: repeatCycleDays,
         assignedToUserId: assignedToUserId,
       );
+      await _loadCatDashboard();
+    });
+  }
+
+  /// 현재 선택된 고양이의 케어 일정을 삭제하고 대시보드와 알림 예약을 다시 맞춥니다.
+  Future<void> _deleteCatSchedule(int scheduleId) async {
+    await _runBusy(() async {
+      await widget.apiClient.deleteCatCareSchedule(scheduleId);
       await _loadCatDashboard();
     });
   }
@@ -1953,6 +1971,7 @@ class _PawPlanRootState extends State<_PawPlanRoot> {
                 onCreateSchedule: () => _openCurrentPetScheduleEditor(),
                 onEditSchedule: (item) =>
                     _openCurrentPetScheduleEditor(existing: item),
+                onDeleteSchedule: isCat ? _deleteCatSchedule : _deleteSchedule,
                 onSkipSchedule: isCat ? _skipCatSchedule : _skipSchedule,
                 onCompleteSchedule: isCat
                     ? _completeCatSchedule
@@ -2079,6 +2098,7 @@ class _AuthScreenState extends State<_AuthScreen> {
   final _password = TextEditingController(text: 'password123');
   final _name = TextEditingController();
   bool _registerMode = false;
+  String? _formError;
 
   /// 화면 종료 시 TextEditingController 등 점유한 리소스를 정리합니다.
   @override
@@ -2092,20 +2112,33 @@ class _AuthScreenState extends State<_AuthScreen> {
   /// submit 처리 흐름을 한곳에 모아 화면 상태와 서버 데이터를 일관되게 유지합니다.
   Future<void> _submit() async {
     try {
+      setState(() => _formError = null);
       if (_registerMode) {
+        final name = _name.text.trim();
+        if (name.isEmpty) {
+          setState(() => _formError = '이름을 입력해주세요.');
+          return;
+        }
         await widget.onRegister(
           _email.text.trim(),
           _password.text.trim(),
-          _name.text.trim().isEmpty ? '보호자' : _name.text.trim(),
+          name,
         );
       } else {
         await widget.onLogin(_email.text.trim(), _password.text.trim());
       }
-    } catch (_) {
+    } on ApiException catch (error) {
       if (!mounted) return;
+      setState(() => _formError = error.message);
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(widget.error ?? '로그인에 실패했습니다.')));
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _formError = '알 수 없는 오류가 발생했습니다.');
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('알 수 없는 오류가 발생했습니다.')));
     }
   }
 
@@ -2201,10 +2234,10 @@ class _AuthScreenState extends State<_AuthScreen> {
                                     labelText: '비밀번호',
                                   ),
                                 ),
-                                if (widget.error != null) ...[
+                                if ((_formError ?? widget.error) != null) ...[
                                   const SizedBox(height: 14),
                                   Text(
-                                    widget.error!,
+                                    _formError ?? widget.error!,
                                     style: const TextStyle(
                                       color: _danger,
                                       fontWeight: FontWeight.w700,
@@ -2463,6 +2496,7 @@ class _TodayTab extends StatelessWidget {
     required this.onOpenProfile,
     required this.onCreateSchedule,
     required this.onEditSchedule,
+    required this.onDeleteSchedule,
     required this.onSkipSchedule,
     required this.onCompleteSchedule,
     required this.onCreateHealthLog,
@@ -2481,6 +2515,7 @@ class _TodayTab extends StatelessWidget {
   final Future<void> Function() onOpenProfile;
   final Future<void> Function() onCreateSchedule;
   final Future<void> Function(JsonMap item) onEditSchedule;
+  final Future<void> Function(int scheduleId) onDeleteSchedule;
   final Future<void> Function(int scheduleId) onSkipSchedule;
   final Future<void> Function(int scheduleId) onCompleteSchedule;
   final Future<void> Function() onCreateHealthLog;
@@ -2596,6 +2631,11 @@ class _TodayTab extends StatelessWidget {
                             item: item,
                             canEdit: canEditRecords,
                             onEdit: () => onEditSchedule(item),
+                            onDelete: () {
+                              final id = _asInt(item['id']);
+                              if (id != null) return onDeleteSchedule(id);
+                              return Future<void>.value();
+                            },
                             onSkip: () {
                               final id = _asInt(item['id']);
                               if (id != null) return onSkipSchedule(id);
@@ -5140,6 +5180,7 @@ class _ScheduleCard extends StatelessWidget {
     required this.item,
     required this.canEdit,
     required this.onEdit,
+    required this.onDelete,
     required this.onSkip,
     required this.onComplete,
   });
@@ -5147,6 +5188,7 @@ class _ScheduleCard extends StatelessWidget {
   final JsonMap item;
   final bool canEdit;
   final Future<void> Function() onEdit;
+  final Future<void> Function() onDelete;
   final Future<void> Function() onSkip;
   final Future<void> Function() onComplete;
 
@@ -5198,10 +5240,26 @@ class _ScheduleCard extends StatelessWidget {
           if (canEdit)
             Row(
               children: [
-                OutlinedButton(
-                  key: ValueKey('schedule-edit-$id'),
-                  onPressed: onEdit,
-                  child: const Text('수정'),
+                PopupMenuButton<String>(
+                  key: ValueKey('schedule-menu-$id'),
+                  onSelected: (value) async {
+                    if (value == 'edit') {
+                      await onEdit();
+                      return;
+                    }
+                    if (value == 'delete') {
+                      final confirmed = await _confirmDeleteSchedule(context);
+                      if (confirmed) await onDelete();
+                    }
+                  },
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'edit', child: Text('수정')),
+                    PopupMenuItem(value: 'delete', child: Text('삭제')),
+                  ],
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(Icons.more_vert_rounded),
+                  ),
                 ),
                 const SizedBox(width: 8),
                 OutlinedButton(
@@ -6277,6 +6335,33 @@ Future<void> _showRecordSavedDialog(BuildContext context) {
       );
     },
   );
+}
+
+/// 케어 일정 삭제는 되돌릴 수 없으므로 실행 전에 사용자 확인을 받습니다.
+Future<bool> _confirmDeleteSchedule(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        title: const Text('일정을 삭제할까요?'),
+        content: const Text('삭제한 일정은 다시 복구할 수 없습니다. 반복 일정이라면 이 회차만 삭제됩니다.'),
+        actions: [
+          TextButton(
+            key: const ValueKey('schedule-delete-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('취소'),
+          ),
+          FilledButton(
+            key: const ValueKey('schedule-delete-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: _danger),
+            child: const Text('삭제'),
+          ),
+        ],
+      );
+    },
+  );
+  return confirmed ?? false;
 }
 
 ButtonStyle _primaryButtonStyle() {

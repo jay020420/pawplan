@@ -399,6 +399,11 @@ class ApiClient {
     );
   }
 
+  /// 반려견 케어 일정을 삭제합니다.
+  Future<JsonMap> deleteCareSchedule(int scheduleId) {
+    return _request<JsonMap>('DELETE', '/care-schedules/$scheduleId');
+  }
+
   /// 반려견 케어 일정을 건너뜀 처리합니다.
   Future<JsonMap> skipSchedule(int scheduleId) {
     return _request<JsonMap>('POST', '/care-schedules/$scheduleId/skip');
@@ -841,6 +846,11 @@ class ApiClient {
       '/cat-care-schedules/$scheduleId',
       body: body,
     );
+  }
+
+  /// 고양이 케어 일정을 삭제합니다.
+  Future<JsonMap> deleteCatCareSchedule(int scheduleId) {
+    return _request<JsonMap>('DELETE', '/cat-care-schedules/$scheduleId');
   }
 
   /// 고양이 케어 일정을 완료 처리하고 반복 일정이 있으면 서버에서 다음 회차를 만듭니다.

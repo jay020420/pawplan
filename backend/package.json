@@ -7,13 +7,6 @@
     "dev": "tsx watch src/index.ts",
     "build": "prisma generate && tsc",
     "start": "node dist/index.js",
-    "check:collaboration": "tsx scripts/check-collaboration.ts",
-    "smoke:e2e": "node scripts/e2e-smoke.mjs",
-    "check:care-plan": "tsx scripts/check-care-plan.ts",
-    "check:forecast": "tsx scripts/check-forecast-engine.ts",
-    "check:visit-report": "tsx scripts/check-visit-report.ts",
-    "scrape:clinic-fees": "tsx scripts/scrape-animal-clinic-fees.ts",
-    "seed:demo": "tsx scripts/seed-demo.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio"

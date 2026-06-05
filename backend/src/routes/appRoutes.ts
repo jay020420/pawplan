@@ -1808,6 +1808,29 @@ appRoutes.patch(
   }),
 );
 
+appRoutes.delete(
+  "/care-schedules/:scheduleId",
+  asyncHandler(async (req, res) => {
+    const ownerId = userId(req as AuthedRequest);
+    const scheduleId = parseId(req.params.scheduleId, "scheduleId");
+    const existing = await requireScheduleWriteAccess(ownerId, scheduleId);
+    await prisma.careSchedule.delete({ where: { id: scheduleId } });
+    await writeAuditEvent(prisma, {
+      dogId: existing.dogId,
+      actorId: ownerId,
+      entityType: "care_schedule",
+      entityId: scheduleId,
+      action: "delete",
+      summary: existing.title,
+      metadata: {
+        scheduleType: existing.scheduleType,
+        status: existing.status,
+      },
+    });
+    ok(res, { deleted: true });
+  }),
+);
+
 appRoutes.post(
   "/care-schedules/:scheduleId/complete",
   asyncHandler(async (req, res) => {
@@ -3741,6 +3764,17 @@ appRoutes.patch(
     });
     const users = await loadCatUserDirectory(existing.catId, [schedule.createdBy, schedule.assignedTo]);
     ok(res, careScheduleResponse(schedule as Parameters<typeof careScheduleResponse>[0], ownerId, role, users));
+  }),
+);
+
+appRoutes.delete(
+  "/cat-care-schedules/:scheduleId",
+  asyncHandler(async (req, res) => {
+    const ownerId = userId(req as AuthedRequest);
+    const scheduleId = parseId(req.params.scheduleId, "scheduleId");
+    await requireCatScheduleWriteAccess(ownerId, scheduleId);
+    await prisma.catCareSchedule.delete({ where: { id: scheduleId } });
+    ok(res, { deleted: true });
   }),
 );
 

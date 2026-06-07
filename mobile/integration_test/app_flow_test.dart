@@ -604,7 +604,7 @@ Future<void> _waitForDogName(
       final dogs = await api.dogs();
       final dog = dogs.firstWhere(
         (item) => _asInt(item['id']) == dogId,
-        orElse: () => <String, dynamic>{},
+        orElse: () => Dog(<String, dynamic>{}),
       );
       if (dog['name'] == expectedName) return;
     } catch (_) {

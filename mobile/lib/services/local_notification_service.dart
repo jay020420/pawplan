@@ -7,7 +7,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
-import '../api/api_client.dart';
+import '../models/api_models.dart';
 
 @visibleForTesting
 // 서버의 돌봄 일정 한 건에서 실제 기기 알림으로 예약할 값을 뽑아낸 모델입니다.
@@ -78,7 +78,7 @@ class LocalNotificationService {
 
   // 서버에서 내려온 pending 일정 목록을 현재 기기의 로컬 알림 예약으로 동기화합니다.
   // 단순성을 위해 기존 예약을 모두 지운 뒤 최신 일정 기준으로 다시 예약합니다.
-  Future<void> syncCareReminders(List<JsonMap> schedules) async {
+  Future<void> syncCareReminders(List<CareSchedule> schedules) async {
     if (!_canScheduleOnThisPlatform || !_initialized) return;
     await _plugin.cancelAll();
 
@@ -190,7 +190,7 @@ class LocalNotificationService {
 
   // 담당자 라벨은 서버 carePlan 메타데이터를 우선하고, 없으면 기존 assigneeName을 사용합니다.
   // 알림 본문에서 누가 처리할 일인지 바로 알 수 있게 만드는 표시용 헬퍼입니다.
-  static String _responsibleLabel(JsonMap schedule) {
+  static String _responsibleLabel(CareSchedule schedule) {
     final carePlan = schedule['carePlan'] as JsonMap?;
     final label = carePlan?['responsibleLabel'] as String?;
     if (label != null && label.isNotEmpty) return '담당: $label';
@@ -212,7 +212,7 @@ class LocalNotificationService {
   // 일정 목록을 실제 예약할 알림 계획 목록으로 변환합니다.
   // 지난 일정은 즉시 확인 알림으로, 미래 일정은 leadDays 정책에 맞춰 예약 후보를 만듭니다.
   static List<CareReminderPlan> buildCareReminderPlan(
-    List<JsonMap> schedules, {
+    List<CareSchedule> schedules, {
     DateTime? now,
     int limit = 20,
   }) {

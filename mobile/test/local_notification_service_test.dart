@@ -3,6 +3,7 @@
 // 알림 정책을 바꿀 때는 기기 테스트 전에 이 단위 테스트로 기본 동작을 빠르게 확인합니다.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pawplan_mobile/models/api_models.dart';
 import 'package:pawplan_mobile/services/local_notification_service.dart';
 
 // 로컬 알림 정책 계산을 검증하는 단위 테스트 진입점입니다.
@@ -13,28 +14,28 @@ void main() {
   test('buildCareReminderPlan filters disabled and non-pending schedules', () {
     final now = DateTime(2026, 4, 26, 7);
     final reminders = LocalNotificationService.buildCareReminderPlan([
-      {
+      CareSchedule({
         'id': 1,
         'title': '심장사상충 예방',
         'dueDate': '2026-04-26',
         'scheduleType': 'heartworm',
         'status': 'pending',
         'reminderEnabled': true,
-      },
-      {
+      }),
+      CareSchedule({
         'id': 2,
         'title': '알림 꺼짐',
         'dueDate': '2026-04-26',
         'status': 'pending',
         'reminderEnabled': false,
-      },
-      {
+      }),
+      CareSchedule({
         'id': 3,
         'title': '완료 일정',
         'dueDate': '2026-04-26',
         'status': 'completed',
         'reminderEnabled': true,
-      },
+      }),
     ], now: now);
 
     expect(reminders, hasLength(1));
@@ -48,13 +49,13 @@ void main() {
   test('buildCareReminderPlan limits scheduled reminders', () {
     final schedules = List.generate(
       25,
-      (index) => {
+      (index) => CareSchedule({
         'id': index + 1,
         'title': '일정 $index',
         'dueDate': '2026-04-27',
         'status': 'pending',
         'reminderEnabled': true,
-      },
+      }),
     );
 
     final reminders = LocalNotificationService.buildCareReminderPlan(
@@ -72,7 +73,7 @@ void main() {
   // 고우선순위 검진은 7일 전, 1일 전, 당일 알림을 모두 생성해야 합니다.
   test('buildCareReminderPlan uses type-specific advance reminders', () {
     final reminders = LocalNotificationService.buildCareReminderPlan([
-      {
+      CareSchedule({
         'id': 31,
         'title': '정기 건강검진',
         'dueDate': '2026-05-10',
@@ -81,7 +82,7 @@ void main() {
         'status': 'pending',
         'reminderEnabled': true,
         'carePlan': {'responsibleLabel': '나'},
-      },
+      }),
     ], now: DateTime(2026, 5, 1, 8));
 
     expect(reminders, hasLength(3));
@@ -99,7 +100,7 @@ void main() {
   // missed_repeated 상태는 이후 서버 푸시 후보와도 연결될 수 있어 별도로 검증합니다.
   test('buildCareReminderPlan escalates missed recurring schedules', () {
     final reminders = LocalNotificationService.buildCareReminderPlan([
-      {
+      CareSchedule({
         'id': 41,
         'title': '심장사상충 예방',
         'dueDate': '2026-04-22',
@@ -108,7 +109,7 @@ void main() {
         'repeatCycleDays': 30,
         'status': 'pending',
         'reminderEnabled': true,
-      },
+      }),
     ], now: DateTime(2026, 4, 26, 8));
 
     expect(reminders, hasLength(1));
